@@ -1,0 +1,327 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Readex Pro', 'Tajawal', sans-serif;
+    --font-sans: 'Tajawal', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #07080D;
+    color: #F4F5F8;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbars for desktop & tablet carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Cinematic Turkish Drama Poster & Cutout Logo Splash Animations (Compositor-Only) */
+@keyframes splashPosterKenBurns {
+  0% {
+    opacity: 0.25;
+    transform: scale(1.12) translate3d(0, 1.5%, 0);
+    filter: blur(8px) brightness(0.65) saturate(1.05);
+  }
+  30% {
+    opacity: 0.92;
+    filter: blur(0px) brightness(0.88) saturate(1.16);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1.03) translate3d(0, -1%, 0);
+    filter: blur(0px) brightness(0.82) saturate(1.12);
+  }
+}
+
+@keyframes splashBackdropGlow {
+  0% {
+    opacity: 0;
+    transform: scale(0.62);
+  }
+  40% {
+    opacity: 0.92;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0.72;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes splashLogoCinema {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateX(14deg) scale(0.72) translate3d(0, 28px, 0);
+    filter: blur(14px) brightness(0.75) drop-shadow(0 0 0 rgba(244, 63, 94, 0));
+  }
+  38% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) scale(1.05) translate3d(0, -4px, 0);
+    filter: blur(0px) brightness(1.08) drop-shadow(0 24px 48px rgba(244, 63, 94, 0.55));
+  }
+  64% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) scale(1) translate3d(0, 0, 0);
+    filter: blur(0px) brightness(1.02) drop-shadow(0 20px 42px rgba(251, 146, 60, 0.48));
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg) scale(1.025) translate3d(0, -3px, 0);
+    filter: blur(0px) brightness(1.05) drop-shadow(0 24px 52px rgba(244, 63, 94, 0.52));
+  }
+}
+
+@keyframes splashAnamorphicBeam {
+  0%, 16% {
+    opacity: 0;
+    transform: scaleX(0.12);
+  }
+  42% {
+    opacity: 0.95;
+    transform: scaleX(1);
+  }
+  78%, 100% {
+    opacity: 0.35;
+    transform: scaleX(1.2);
+  }
+}
+
+@keyframes splashSheen {
+  0%, 30% {
+    opacity: 0;
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+  }
+  54% {
+    opacity: 0.8;
+  }
+  78%, 100% {
+    opacity: 0;
+    transform: translate3d(180%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes splashTitleReveal {
+  0%, 32% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+    filter: blur(6px);
+  }
+  64%, 100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+}
+
+@keyframes splashProgressFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cinemaViewEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cinemaShimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.animate-splash-poster {
+  animation: splashPosterKenBurns 3200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-glow {
+  animation: splashBackdropGlow 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-logo {
+  animation: splashLogoCinema 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-beam {
+  animation: splashAnamorphicBeam 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-sheen {
+  animation: splashSheen 2400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-splash-title {
+  animation: splashTitleReveal 2200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-bar {
+  animation: splashProgressFill 2850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-view-enter {
+  animation: cinemaViewEnter 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-shimmer {
+  animation: cinemaShimmer 1.6s infinite linear;
+}
+
+/* TV D-Pad & Keyboard Spatial Focus Ring (10-Foot Leanback Clarity) */
+.tv-focusable {
+  scroll-margin: 5rem;
+}
+
+.tv-focusable:focus-visible {
+  outline: none;
+  position: relative;
+  z-index: 20;
+  box-shadow: 0 0 0 2px #07080D, 0 0 0 5px #FB923C, 0 14px 36px -6px rgba(244, 63, 94, 0.55);
+  transform: translate3d(0, -2px, 0) scale(1.03);
+}
+
+/* In-Player Animated Broadcast Watermark (Compositor-Only) */
+@keyframes playerBugEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(14px, -6px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 0.94;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes playerLogoFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) scale(1.045);
+  }
+}
+
+@keyframes playerLogoGlow {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes playerLogoSheen {
+  0%, 58% {
+    opacity: 0;
+    transform: translate3d(-150%, 0, 0) skewX(-22deg);
+  }
+  72% {
+    opacity: 0.75;
+  }
+  86%, 100% {
+    opacity: 0;
+    transform: translate3d(180%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes playerLogoOrbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes heroKenBurns {
+  0% {
+    opacity: 0.2;
+    transform: scale(1.03);
+  }
+  18% {
+    opacity: 0.58;
+  }
+  100% {
+    opacity: 0.55;
+    transform: scale(1.09);
+  }
+}
+
+.animate-player-bug {
+  animation: playerBugEnter 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-player-logo-float {
+  animation: playerLogoFloat 4.6s ease-in-out infinite;
+}
+
+.animate-player-logo-glow {
+  animation: playerLogoGlow 4.6s ease-in-out infinite;
+}
+
+.animate-player-logo-sheen {
+  animation: playerLogoSheen 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-player-logo-orbit {
+  animation: playerLogoOrbit 7s linear infinite;
+}
+
+.animate-hero-kenburns {
+  animation: heroKenBurns 8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-splash-poster,
+  .animate-splash-glow,
+  .animate-splash-logo,
+  .animate-splash-beam,
+  .animate-splash-sheen,
+  .animate-splash-title,
+  .animate-splash-bar,
+  .animate-view-enter,
+  .animate-shimmer,
+  .animate-player-bug,
+  .animate-player-logo-float,
+  .animate-player-logo-glow,
+  .animate-player-logo-sheen,
+  .animate-player-logo-orbit,
+  .animate-hero-kenburns {
+    animation: none !important;
+  }
+}

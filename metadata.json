@@ -1,0 +1,6 @@
+{
+  "name": "ايلين - Eilin Cinema",
+  "description": "منصة ايلين العراقية لمشاهدة المسلسلات والأفلام التركية المترجمة بجودة عالية وسيرفرات متعددة على جميع الأجهزة اللوحية والتلفزيون.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

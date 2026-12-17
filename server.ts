@@ -1,0 +1,1297 @@
+import express from 'express';
+import * as cheerio from 'cheerio';
+import path from 'path';
+import fs from 'fs';
+import {fileURLToPath} from 'url';
+import type {
+  HomeCatalog,
+  MediaItem,
+  ResolvedStream,
+  SeriesDetail,
+  WatchDetail,
+  WatchServer,
+} from './src/types.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const BASE_URL = 'https://qeseh.net';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+  staleAt: number;
+}
+
+const memoryCache = new Map<string, CacheEntry<unknown>>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function coalesce<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inFlightRequests.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const promise = fn().finally(() => {
+    inFlightRequests.delete(key);
+  });
+  inFlightRequests.set(key, promise);
+  return promise;
+}
+
+function getCached<T>(key: string): {fresh: T | null; stale: T | null} {
+  const entry = memoryCache.get(key) as CacheEntry<T> | undefined;
+  if (!entry) return {fresh: null, stale: null};
+  const now = Date.now();
+  if (now < entry.expiresAt) return {fresh: entry.data, stale: entry.data};
+  if (now < entry.staleAt) return {fresh: null, stale: entry.data};
+  return {fresh: null, stale: null};
+}
+
+function setCached<T>(key: string, data: T, ttlMs = 3 * 60 * 1000, staleMs = 12 * 60 * 60 * 1000) {
+  const now = Date.now();
+  memoryCache.set(key, {
+    data,
+    expiresAt: now + ttlMs,
+    staleAt: now + staleMs,
+  });
+}
+
+function isAllowedQesehUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return (
+      u.protocol === 'https:' &&
+      (u.hostname === 'qeseh.net' ||
+        u.hostname === 'www.qeseh.net' ||
+        u.hostname === 'qesen.net' ||
+        u.hostname === 'www.qesen.net')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function canonicalUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+  } catch {
+    return rawUrl.replace(/\/+$/, '');
+  }
+}
+
+function isSafeExternalMediaUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^fc00:/i.test(host) ||
+      /^fe80:/i.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchTextWithRetry(
+  url: string,
+  headers: Record<string, string> = {},
+  retries = 2,
+  timeoutMs = 9000,
+): Promise<string> {
+  let lastErr: unknown;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          ...headers,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} for ${url}`);
+      }
+      return await res.text();
+    } catch (err) {
+      lastErr = err;
+      if (i < retries) {
+        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+function extractBgUrl(styleAttr?: string): string {
+  if (!styleAttr) return '';
+  const m = styleAttr.match(/url\(['"]?([^'")]+)['"]?\)/i);
+  return m ? m[1].trim() : '';
+}
+
+function normalizeUrl(href?: string): string {
+  if (!href) return '';
+  const trimmed = href.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('/')) return `${BASE_URL}${trimmed}`;
+  return `${BASE_URL}/${trimmed}`;
+}
+
+function inferTypeFromUrl(url: string): 'episode' | 'series' | 'movie' {
+  if (url.includes('/movies/')) return 'movie';
+  if (url.includes('/yeni-show/')) return 'series';
+  return 'episode';
+}
+
+function parseArticles(html: string): MediaItem[] {
+  const $ = cheerio.load(html);
+  const items: MediaItem[] = [];
+  const seen = new Set<string>();
+
+  $('article.post, article.postEp, .block-post').each((_, el) => {
+    const root = $(el);
+    const link = root.is('a') ? root : root.find('a').first();
+    const rawHref = link.attr('href') || '';
+    if (!rawHref) return;
+    const url = normalizeUrl(rawHref);
+    if (!url || !isAllowedQesehUrl(url)) return;
+    const canon = canonicalUrl(url);
+    if (seen.has(canon)) return;
+
+    const rawTitle =
+      root.find('.title').first().text().trim() ||
+      link.attr('title')?.replace(/\s*-\s*قصة عشق\s*$/i, '').trim() ||
+      '';
+    if (!rawTitle) return;
+
+    const imgEl = root.find('img').first();
+    const rawPoster =
+      extractBgUrl(root.find('.imgBg').attr('style')) ||
+      extractBgUrl(root.find('.imgSer').attr('style')) ||
+      root.find('.imgBg').attr('data-src') ||
+      root.find('.imgBg').attr('data-bg') ||
+      root.find('.imgSer').attr('data-src') ||
+      imgEl.attr('data-src') ||
+      imgEl.attr('data-lazy-src') ||
+      imgEl.attr('data-original') ||
+      imgEl.attr('src') ||
+      '';
+    const poster = rawPoster ? normalizeUrl(rawPoster) : '';
+
+    const epNumSpans = root.find('.episodeNum span');
+    const episodeNumber = epNumSpans.length >= 2 ? epNumSpans.eq(1).text().trim() : undefined;
+    const badge = root.find('.ribbon').first().text().trim() || undefined;
+    const type = inferTypeFromUrl(url);
+
+    seen.add(canon);
+    items.push({
+      id: Buffer.from(url).toString('base64url'),
+      title: rawTitle.replace(/\s+/g, ' ').trim(),
+      url,
+      poster,
+      type,
+      episodeNumber,
+      badge,
+    });
+  });
+
+  return items;
+}
+
+function decodeBase64Json(b64: string): Record<string, unknown> | null {
+  try {
+    const normalized = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(normalized, 'base64').toString('utf8');
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+function getServerMeta(name: string): {label: string; priority: number; kind: WatchServer['kind']} {
+  const key = name.trim().toLowerCase();
+  if (key === 'arab hd') return {label: 'Arab HD · بث مباشر', priority: 1, kind: 'hls-capable'};
+  if (key === 'estream') return {label: 'estream · فائق السرعة', priority: 2, kind: 'hls-capable'};
+  if (key === 'express') return {label: 'Express · بث مباشر MP4', priority: 3, kind: 'mp4-capable'};
+  if (key === 'red hd') return {label: 'Red HD · جودة عالية', priority: 4, kind: 'hls-capable'};
+  if (key === 'ok') return {label: 'OK.ru · مشغل مستقر', priority: 5, kind: 'embed'};
+  if (key === 'dailymotion') return {label: 'Dailymotion · مشغل بديل', priority: 6, kind: 'embed'};
+  if (key === 'box') return {label: 'Box HD · سيرفر إضافي', priority: 7, kind: 'hls-capable'};
+  if (key === 'now') return {label: 'Extream · سيرفر إضافي', priority: 8, kind: 'hls-capable'};
+  if (key === 'pro hd') return {label: 'Pro HD · سيرفر إضافي', priority: 9, kind: 'hls-capable'};
+  if (key === 'pro') return {label: 'Pro · سيرفر إضافي', priority: 10, kind: 'embed'};
+  if (key === 'facebook') return {label: 'Videas · مشغل سريع', priority: 11, kind: 'embed'};
+  if (key === 'youtube' || key === 'youtube_in') return {label: 'YouTube · مشغل', priority: 12, kind: 'embed'};
+  return {label: name, priority: 20, kind: 'embed'};
+}
+
+// Supports radix up to 62 (0-9a-zA-Z) for Dean Edwards packer
+function toRadix(num: number, radix: number): string {
+  const chars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  if (num === 0) return '0';
+  let result = '';
+  let n = num;
+  while (n > 0) {
+    result = chars[n % radix] + result;
+    n = Math.floor(n / radix);
+  }
+  return result;
+}
+
+function unpackAllPackers(html: string): string {
+  const regex =
+    /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([^']*)'\.split\('\|'\)/g;
+  const unpackedParts: string[] = [];
+  for (const m of html.matchAll(regex)) {
+    let p = m[1];
+    const a = parseInt(m[2], 10);
+    let c = parseInt(m[3], 10);
+    const k = m[4].split('|');
+    while (c--) {
+      if (k[c]) {
+        const token = a <= 36 ? c.toString(a) : toRadix(c, a);
+        p = p.replace(new RegExp(`\\b${token}\\b`, 'g'), k[c]);
+      }
+    }
+    unpackedParts.push(p);
+  }
+  return unpackedParts.join('\n');
+}
+
+function isEmbedUnavailable(html: string): boolean {
+  const lower = html.toLowerCase();
+  return (
+    lower.includes('no longer available') ||
+    lower.includes('has been deleted') ||
+    lower.includes('file was deleted') ||
+    lower.includes('file not found') ||
+    lower.includes('video not found') ||
+    lower.includes('this video has been removed')
+  );
+}
+
+interface StreamCandidates {
+  hlsCandidates: string[];
+  mp4Candidates: string[];
+}
+
+function extractStreamCandidates(html: string, embedUrl: string): StreamCandidates {
+  const unpacked = unpackAllPackers(html);
+  const rawCombined = unpacked ? `${unpacked}\n${html}` : html;
+  // Unescape JSON-encoded slashes (`https:\/\/...`) so stream URLs are always captured
+  const target = rawCombined.replace(/\\\//g, '/');
+  const hlsSet = new Set<string>();
+  const mp4Set = new Set<string>();
+
+  const addHls = (raw?: string) => {
+    if (!raw) return;
+    let cleaned = raw.replace(/\\/g, '').trim();
+    if (!cleaned) return;
+    if (cleaned.startsWith('//')) cleaned = `https:${cleaned}`;
+    try {
+      const abs = new URL(cleaned, embedUrl).toString();
+      if (isSafeExternalMediaUrl(abs)) hlsSet.add(abs);
+    } catch {
+      // Ignore malformed URL
+    }
+  };
+
+  const addMp4 = (raw?: string) => {
+    if (!raw) return;
+    let cleaned = raw.replace(/\\/g, '').trim();
+    if (!cleaned) return;
+    if (cleaned.startsWith('//')) cleaned = `https:${cleaned}`;
+    try {
+      const abs = new URL(cleaned, embedUrl).toString();
+      if (isSafeExternalMediaUrl(abs)) mp4Set.add(abs);
+    } catch {
+      // Ignore malformed URL
+    }
+  };
+
+  // 1. Prioritize `var links = {"hls4": ..., "hls3": ..., "hls2": ...}` (used by iplayerhls / Red HD)
+  const linksMatch = target.match(/var\s+links\s*=\s*(\{[^}]+\})/);
+  if (linksMatch) {
+    try {
+      const parsed = JSON.parse(linksMatch[1]) as Record<string, string>;
+      for (const key of ['hls4', 'hls2', 'hls3', 'hls']) {
+        if (parsed[key]) addHls(parsed[key]);
+      }
+      for (const val of Object.values(parsed)) {
+        if (typeof val === 'string') addHls(val);
+      }
+    } catch {
+      // Fall through to regex extraction
+    }
+  }
+
+  // 2. Match explicit relative `/.../*.m3u8` paths
+  for (const m of target.matchAll(/["'](\/[^"'\s]+\.m3u8(?:\?[^"'\s]*)?)["']/gi)) {
+    addHls(m[1]);
+  }
+
+  // 3. Match absolute or protocol-relative .m3u8 or .txt master playlists
+  for (const m of target.matchAll(/(?:https?:)?\/\/[^"'\s<>]+\.(?:m3u8|txt)(?:\?[^"'\s<>]*)?/gi)) {
+    addHls(m[0]);
+  }
+
+  // 4. Match MP4 links (absolute or protocol-relative)
+  for (const m of target.matchAll(/(?:https?:)?\/\/[^"'\s<>]+\.mp4(?:\?[^"'\s<>]*)?/gi)) {
+    addMp4(m[0]);
+  }
+
+  return {
+    hlsCandidates: [...hlsSet],
+    mp4Candidates: [...mp4Set],
+  };
+}
+
+async function probeHlsUrl(
+  hlsUrl: string,
+  embedOrigin: string,
+  embedUrl: string,
+): Promise<{ok: boolean; hasCorsStar: boolean; bestReferer: string}> {
+  const refererChoices = embedUrl !== embedOrigin ? [embedOrigin, embedUrl] : [embedOrigin];
+  for (const ref of refererChoices) {
+    try {
+      const res = await fetch(hlsUrl, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Referer': ref,
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (!text.includes('#EXTM3U')) continue;
+      const cors = res.headers.get('access-control-allow-origin');
+      return {ok: true, hasCorsStar: cors === '*', bestReferer: ref};
+    } catch {
+      // Try next referer choice
+    }
+  }
+  return {ok: false, hasCorsStar: false, bestReferer: embedOrigin};
+}
+
+async function resolveWatchServer(
+  name: string,
+  rawId: string,
+  bypassCache = false,
+): Promise<ResolvedStream> {
+  const id = rawId.trim();
+  const key = name.trim().toLowerCase();
+  const cacheKey = `srv:${key}:${id}`;
+  if (!bypassCache) {
+    const {fresh} = getCached<ResolvedStream>(cacheKey);
+    if (fresh) return fresh;
+  }
+
+  return coalesce(cacheKey, async () => {
+
+  const buildEmbedUrl = (): {embedUrl: string; referer: string; canUnpack: boolean} => {
+    if (key === 'arab hd') {
+      return {
+        embedUrl: `https://arabhd.onl/embed-${id}.html`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'estream') {
+      return {
+        embedUrl: `https://arabveturk.com/embed-${id}.html`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'red hd') {
+      return {
+        embedUrl: `https://iplayerhls.com/e/${id}`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'box') {
+      return {
+        embedUrl: `https://youdboox.com/embed-${id}.html`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'now') {
+      return {
+        embedUrl: `https://extreamnow.org/embed-${id}.html`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'pro hd') {
+      return {
+        embedUrl: `https://w.larhu.website/play.php?id=${id}`,
+        referer: 'https://qesen.net/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'pro') {
+      return {
+        embedUrl: `https://mdna.upns.online/#${id}`,
+        referer: 'https://qesen.net/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'facebook') {
+      return {
+        embedUrl: `https://app.videas.fr/embed/media/${id}`,
+        referer: 'https://qesen.net/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'ok') {
+      return {
+        embedUrl: `https://ok.ru/videoembed/${id}?autoplay=1`,
+        referer: 'https://ok.ru/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'dailymotion') {
+      return {
+        embedUrl: `https://www.dailymotion.com/embed/video/${id}?autoplay=1&ui-logo=0&sharing-enable=0`,
+        referer: 'https://www.dailymotion.com/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'youtube' || key === 'youtube_in') {
+      return {
+        embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1`,
+        referer: 'https://www.youtube.com/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'express') {
+      return {
+        embedUrl: id,
+        referer: 'https://cloud.mail.ru/',
+        canUnpack: false,
+      };
+    }
+    return {
+      embedUrl: id.startsWith('http') ? id : `https://ok.ru/videoembed/${id}`,
+      referer: 'https://qesen.net/',
+      canUnpack: false,
+    };
+  };
+
+  // Express -> cloud.mail.ru direct MP4 resolution with byte-range proxy
+  if (key === 'express' && id.includes('cloud.mail.ru/public/')) {
+    try {
+      const html = await fetchTextWithRetry(id, {'Referer': 'https://cloud.mail.ru/'}, 1);
+      if (isEmbedUnavailable(html)) {
+        const dead: ResolvedStream = {
+          name,
+          mode: 'unavailable',
+          url: '',
+          embedUrl: id,
+          error: 'الملف غير متاح على Express',
+        };
+        setCached(cacheKey, dead, 60 * 1000);
+        return dead;
+      }
+      const weblinkMatch = html.match(/"weblink_get":\{"count":"1","url":"([^"]+)"\}/);
+      const publicPath = id.split('/public/')[1]?.replace(/\/+$/, '');
+      if (weblinkMatch && publicPath) {
+        const directMp4 = `${weblinkMatch[1]}/${publicPath}`;
+        const resolved: ResolvedStream = {
+          name,
+          mode: 'mp4',
+          url: `/api/proxy-mp4?url=${encodeURIComponent(directMp4)}`,
+          embedUrl: id,
+          quality: 'HD MP4',
+        };
+        setCached(cacheKey, resolved, 2 * 60 * 1000);
+        return resolved;
+      }
+    } catch {
+      const dead: ResolvedStream = {
+        name,
+        mode: 'unavailable',
+        url: '',
+        embedUrl: id,
+        error: 'تعذر الوصول إلى خادم Express',
+      };
+      return dead;
+    }
+  }
+
+  const {embedUrl, referer, canUnpack} = buildEmbedUrl();
+
+  if (canUnpack) {
+    try {
+      const html = await fetchTextWithRetry(embedUrl, {'Referer': referer}, 1, 8000);
+      if (isEmbedUnavailable(html)) {
+        const dead: ResolvedStream = {
+          name,
+          mode: 'unavailable',
+          url: '',
+          embedUrl,
+          error: 'تم حذف الفيديو من هذا السيرفر',
+        };
+        setCached(cacheKey, dead, 60 * 1000);
+        return dead;
+      }
+
+      const {hlsCandidates, mp4Candidates} = extractStreamCandidates(html, embedUrl);
+      const embedOrigin = `${new URL(embedUrl).origin}/`;
+
+      for (const hls of hlsCandidates) {
+        const probe = await probeHlsUrl(hls, embedOrigin, embedUrl);
+        if (probe.ok) {
+          const isIpBound = hls.includes('&i=') || hls.includes('&asn=') || hls.includes('/stream/');
+          const resolved: ResolvedStream = {
+            name,
+            mode: 'hls',
+            url: hls,
+            proxyUrl: `/api/hls-proxy?url=${encodeURIComponent(hls)}&ref=${encodeURIComponent(probe.bestReferer)}`,
+            embedUrl,
+            preferProxy: !probe.hasCorsStar || isIpBound,
+            quality: 'Multi-HD HLS',
+          };
+          setCached(cacheKey, resolved, 90 * 1000);
+          return resolved;
+        }
+      }
+
+      if (mp4Candidates.length > 0) {
+        const mp4 = mp4Candidates[0];
+        const resolved: ResolvedStream = {
+          name,
+          mode: 'mp4',
+          url: `/api/proxy-mp4?url=${encodeURIComponent(mp4)}&ref=${encodeURIComponent(embedOrigin)}`,
+          embedUrl,
+          quality: 'HD MP4',
+        };
+        setCached(cacheKey, resolved, 90 * 1000);
+        return resolved;
+      }
+
+      const dead: ResolvedStream = {
+        name,
+        mode: 'unavailable',
+        url: '',
+        embedUrl,
+        error: 'البث المباشر غير متاح حالياً على هذا السيرفر',
+      };
+      setCached(cacheKey, dead, 45 * 1000);
+      return dead;
+    } catch {
+      const dead: ResolvedStream = {
+        name,
+        mode: 'unavailable',
+        url: '',
+        embedUrl,
+        error: 'تعذر الاتصال بالسيرفر',
+      };
+      return dead;
+    }
+  }
+
+  const fallback: ResolvedStream = {
+    name,
+    mode: 'iframe',
+    url: embedUrl,
+    embedUrl,
+  };
+  setCached(cacheKey, fallback, 5 * 60 * 1000);
+  return fallback;
+  });
+}
+
+function getDailyDateKey(): string {
+  // Align daily rotation with Arabic timezone (UTC+3)
+  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededShuffle<T>(items: T[], seedStr: string): T[] {
+  const copy = [...items];
+  let seed = hashSeed(seedStr) || 1;
+  for (let i = copy.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+function buildDailyFeatured(
+  latestEpisodes: MediaItem[],
+  movies: MediaItem[],
+  allSeries: MediaItem[],
+  completedSeries: MediaItem[],
+  dateKey: string,
+): MediaItem[] {
+  const selected: MediaItem[] = [];
+  const usedUrls = new Set<string>();
+
+  const pushUnique = (item: MediaItem, reason: 'latest' | 'daily'): boolean => {
+    if (!item.poster) return false;
+    const canon = canonicalUrl(item.url);
+    if (usedUrls.has(canon)) return false;
+    usedUrls.add(canon);
+    selected.push({...item, pickReason: reason});
+    return true;
+  };
+
+  // 1. Always surface the 3 freshest episodes silently at the front of المختارات
+  const freshWithPosters = latestEpisodes.filter((i) => Boolean(i.poster));
+  for (const ep of freshWithPosters) {
+    if (selected.length >= 3) break;
+    pushUnique(ep, 'latest');
+  }
+
+  // 2. Daily deterministic curated rotation across top series, movies, completed works & deeper episodes
+  const rotatedSeries = seededShuffle(
+    allSeries.filter((i) => Boolean(i.poster)).slice(0, 18),
+    `${dateKey}:series`,
+  );
+  const rotatedMovies = seededShuffle(
+    movies.filter((i) => Boolean(i.poster)).slice(0, 14),
+    `${dateKey}:movies`,
+  );
+  const rotatedCompleted = seededShuffle(
+    completedSeries.filter((i) => Boolean(i.poster)).slice(0, 14),
+    `${dateKey}:completed`,
+  );
+  const rotatedExtraEps = seededShuffle(
+    freshWithPosters.slice(3, 18),
+    `${dateKey}:episodes`,
+  );
+
+  // Interleave curated categories smoothly so every day looks balanced and diverse
+  const interleavedPool: MediaItem[] = [];
+  const maxLen = Math.max(
+    rotatedSeries.length,
+    rotatedMovies.length,
+    rotatedCompleted.length,
+    rotatedExtraEps.length,
+  );
+  for (let i = 0; i < maxLen; i++) {
+    if (rotatedSeries[i]) interleavedPool.push(rotatedSeries[i]);
+    if (rotatedMovies[i]) interleavedPool.push(rotatedMovies[i]);
+    if (rotatedExtraEps[i]) interleavedPool.push(rotatedExtraEps[i]);
+    if (rotatedCompleted[i]) interleavedPool.push(rotatedCompleted[i]);
+  }
+
+  for (const item of interleavedPool) {
+    if (selected.length >= 7) break;
+    pushUnique(item, 'daily');
+  }
+
+  return selected;
+}
+
+function extractEpisodeNum(item: MediaItem): number | null {
+  const candidates = [item.episodeNumber, item.title, item.url];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    // Normalize Eastern Arabic digits if present
+    const normalized = raw.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const match =
+      raw === item.episodeNumber
+        ? normalized.match(/\d+/)
+        : normalized.match(/(?:الحلقة|episode[-_\s]*)\s*(\d+)/i);
+    if (match) {
+      const n = parseInt(match[1] ?? match[0], 10);
+      if (!Number.isNaN(n)) return n;
+    }
+  }
+  return null;
+}
+
+function sortEpisodesAscending(episodes: MediaItem[]): MediaItem[] {
+  if (episodes.length <= 1) return episodes;
+  // Source lists newest-first; reversing first preserves chronological order for specials
+  const reversed = [...episodes].reverse();
+  return reversed.sort((a, b) => {
+    const na = extractEpisodeNum(a);
+    const nb = extractEpisodeNum(b);
+    if (na !== null && nb !== null) return na - nb;
+    return 0;
+  });
+}
+
+async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
+  const cacheKey = 'home_catalog_v1';
+  const todayKey = getDailyDateKey();
+  const {fresh, stale} = getCached<HomeCatalog>(cacheKey);
+  if (fresh && fresh.dailyDate === todayKey && !bypassCache) return fresh;
+
+  return coalesce(cacheKey, async () => {
+    const results = await Promise.allSettled([
+      fetchTextWithRetry(`${BASE_URL}/`),
+      fetchTextWithRetry(`${BASE_URL}/category/yeni-filmler/`),
+      fetchTextWithRetry(`${BASE_URL}/find/`),
+      fetchTextWithRetry(`${BASE_URL}/category/alarshif/`),
+    ]);
+
+    const latestEpisodes =
+      results[0].status === 'fulfilled'
+        ? parseArticles(results[0].value)
+        : stale?.latestEpisodes || [];
+    const movies =
+      results[1].status === 'fulfilled' ? parseArticles(results[1].value) : stale?.movies || [];
+    const allSeries =
+      results[2].status === 'fulfilled' ? parseArticles(results[2].value) : stale?.allSeries || [];
+    const completedSeries =
+      results[3].status === 'fulfilled'
+        ? parseArticles(results[3].value)
+        : stale?.completedSeries || [];
+
+    const anySucceeded = results.some((r) => r.status === 'fulfilled');
+    if (!anySucceeded || (latestEpisodes.length === 0 && allSeries.length === 0 && movies.length === 0)) {
+      if (stale) return stale;
+      throw new Error('تعذر جلب كتالوج المصدر حالياً');
+    }
+
+    const featured = buildDailyFeatured(
+      latestEpisodes,
+      movies,
+      allSeries,
+      completedSeries,
+      todayKey,
+    );
+
+    const catalog: HomeCatalog = {
+      featured: featured.length > 0 ? featured : stale?.featured || [],
+      latestEpisodes,
+      movies,
+      allSeries,
+      completedSeries,
+      fetchedAt: Date.now(),
+      dailyDate: todayKey,
+    };
+    setCached(cacheKey, catalog, 3 * 60 * 1000, 24 * 60 * 60 * 1000);
+    return catalog;
+  });
+}
+
+async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
+  const cacheKey = `series:${url}`;
+  const {fresh, stale} = getCached<SeriesDetail>(cacheKey);
+  if (fresh) return fresh;
+
+  try {
+    const html = await fetchTextWithRetry(url);
+    const $ = cheerio.load(html);
+
+    const title =
+      $('.singleSeries .info h1').first().text().trim() ||
+      $('h1').first().text().trim() ||
+      'مسلسل';
+    const cover =
+      extractBgUrl($('.singleSeries .cover .img').attr('style')) ||
+      extractBgUrl($('.imgSer').first().attr('style')) ||
+      '';
+    const story = $('.singleSeries .story').text().replace(/\s+/g, ' ').trim();
+    const cast: string[] = [];
+    $('.singleSeries .tax a').each((_, el) => {
+      const name = $(el).text().replace(/،/g, '').trim();
+      if (name) cast.push(name);
+    });
+
+    const episodes = sortEpisodesAscending(parseArticles(html));
+
+    const detail: SeriesDetail = {
+      title,
+      url,
+      cover,
+      story,
+      cast,
+      episodes,
+    };
+    setCached(cacheKey, detail, 3 * 60 * 1000);
+    return detail;
+  } catch (err) {
+    if (stale) return stale;
+    throw err;
+  }
+}
+
+async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchDetail> {
+  const cacheKey = `watch:${url}`;
+  const {fresh, stale} = getCached<WatchDetail>(cacheKey);
+  if (fresh && !bypassCache) return fresh;
+
+  return coalesce(cacheKey, async () => {
+    try {
+      const html = await fetchTextWithRetry(url);
+      const $ = cheerio.load(html);
+
+      const title =
+        $('.singleInfo h1').first().text().trim() ||
+        $('h1').first().text().trim() ||
+        'مشاهدة';
+
+      const poster = normalizeUrl(
+        extractBgUrl($('.modern-player-container').attr('style')) ||
+          extractBgUrl($('.singleSeries .cover .img').attr('style')) ||
+          '',
+      );
+
+      const seriesLink = $('.singleSeries .info h1 a').first();
+      const seriesTitle = seriesLink.text().trim() || undefined;
+      const seriesHref = seriesLink.attr('href');
+      const seriesUrl = seriesHref ? normalizeUrl(seriesHref) : undefined;
+
+      const story = $('.singleSeries .story').text().replace(/\s+/g, ' ').trim();
+      const cast: string[] = [];
+      $('.singleSeries .tax a').each((_, el) => {
+        const name = $(el).text().replace(/،/g, '').trim();
+        if (name) cast.push(name);
+      });
+
+      let servers: WatchServer[] = [];
+      const watchHref =
+        $('a.fullscreen-clickable').attr('href') ||
+        $('a[href*="watch?post="]').first().attr('href') ||
+        '';
+      const postMatch = watchHref.match(/watch\?post=([A-Za-z0-9+/=_-]+)/);
+      if (postMatch) {
+        const payload = decodeBase64Json(postMatch[1]);
+        if (payload && Array.isArray(payload.servers)) {
+          for (const srv of payload.servers as Array<{name?: string; id?: string}>) {
+            if (!srv?.name || !srv?.id) continue;
+            const meta = getServerMeta(srv.name);
+            servers.push({
+              name: srv.name,
+              label: meta.label,
+              id: String(srv.id).trim(),
+              priority: meta.priority,
+              kind: meta.kind,
+            });
+          }
+        }
+        if (
+          payload &&
+          typeof payload.codeDaily === 'string' &&
+          payload.codeDaily.trim() &&
+          payload.codeDaily !== 'x6mp5r' &&
+          !servers.some((s) => s.name.toLowerCase() === 'dailymotion')
+        ) {
+          const meta = getServerMeta('dailymotion');
+          servers.push({
+            name: 'dailymotion',
+            label: meta.label,
+            id: payload.codeDaily.trim(),
+            priority: meta.priority,
+            kind: meta.kind,
+          });
+        }
+      }
+
+      // Fallback extraction if page embeds iframe directly instead of `watch?post=`
+      if (servers.length === 0) {
+        const inlineIframe =
+          $('.modern-player-container iframe').attr('src') ||
+          $('.modern-player-container iframe').attr('data-src') ||
+          $('.player iframe').attr('src') ||
+          '';
+        if (inlineIframe && isSafeExternalMediaUrl(inlineIframe)) {
+          servers.push({
+            name: 'direct',
+            label: 'المشغل الرئيسي',
+            id: inlineIframe,
+            priority: 1,
+            kind: 'embed',
+          });
+        }
+      }
+
+      servers = servers.sort((a, b) => a.priority - b.priority);
+
+      let episodes = sortEpisodesAscending(parseArticles(html));
+      if (episodes.length === 0 && seriesUrl) {
+        try {
+          const seriesData = await loadSeriesDetail(seriesUrl);
+          episodes = seriesData.episodes;
+        } catch {
+          // Ignore if series page unavailable
+        }
+      }
+
+      let nextEpisode: MediaItem | null = null;
+      let prevEpisode: MediaItem | null = null;
+      const targetCanon = canonicalUrl(url);
+      const idx = episodes.findIndex((e) => canonicalUrl(e.url) === targetCanon);
+      if (idx !== -1) {
+        prevEpisode = idx > 0 ? episodes[idx - 1] : null;
+        nextEpisode = idx < episodes.length - 1 ? episodes[idx + 1] : null;
+      }
+
+      const epMatch = title.match(/الحلقة\s+(\d+)/);
+      const episodeNumber = epMatch ? epMatch[1] : undefined;
+
+      const detail: WatchDetail = {
+        title,
+        url,
+        type: inferTypeFromUrl(url) === 'movie' ? 'movie' : 'episode',
+        poster,
+        story,
+        cast,
+        seriesTitle,
+        seriesUrl,
+        episodeNumber,
+        servers,
+        episodes,
+        nextEpisode,
+        prevEpisode,
+      };
+      setCached(cacheKey, detail, 2 * 60 * 1000);
+      return detail;
+    } catch (err) {
+      if (stale) return stale;
+      throw err;
+    }
+  });
+}
+
+async function createServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ok: true});
+  });
+
+  app.get('/api/home', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1';
+      const data = await loadHomeCatalog(refresh);
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: 'تعذر الاتصال بالمصدر حالياً، يرجى المحاولة بعد لحظات.',
+        details: err instanceof Error ? err.message : 'Unknown error',
+      });
+    }
+  });
+
+  app.get('/api/catalog', async (req, res) => {
+    const category = String(req.query.category || 'latest');
+    const page = Math.max(1, Math.min(50, parseInt(String(req.query.page || '1'), 10) || 1));
+
+    let pathSegment = '/recently-added/';
+    if (category === 'series') pathSegment = '/find/';
+    else if (category === 'movies') pathSegment = '/category/yeni-filmler/';
+    else if (category === 'archive') pathSegment = '/category/alarshif/';
+
+    const targetUrl = page > 1 ? `${BASE_URL}${pathSegment}page/${page}/` : `${BASE_URL}${pathSegment}`;
+    const cacheKey = `catalog:${category}:${page}`;
+    const {fresh, stale} = getCached<MediaItem[]>(cacheKey);
+    if (fresh) return res.json({items: fresh, page, category});
+
+    try {
+      const html = await fetchTextWithRetry(targetUrl);
+      const items = parseArticles(html);
+      setCached(cacheKey, items, 4 * 60 * 1000);
+      res.json({items, page, category});
+    } catch {
+      if (stale) return res.json({items: stale, page, category});
+      res.status(502).json({error: 'تعذر تحميل القائمة المطلوبة', items: []});
+    }
+  });
+
+  app.get('/api/search', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json({items: []});
+    const cacheKey = `search:${q.toLowerCase()}`;
+    const {fresh} = getCached<MediaItem[]>(cacheKey);
+    if (fresh) return res.json({items: fresh});
+
+    try {
+      const html = await fetchTextWithRetry(`${BASE_URL}/?s=${encodeURIComponent(q)}`);
+      const items = parseArticles(html);
+      setCached(cacheKey, items, 4 * 60 * 1000);
+      res.json({items});
+    } catch {
+      const home = getCached<HomeCatalog>('home_catalog_v1').stale;
+      if (home) {
+        const all = [
+          ...home.allSeries,
+          ...home.movies,
+          ...home.latestEpisodes,
+          ...home.completedSeries,
+        ];
+        const unique = new Map<string, MediaItem>();
+        for (const item of all) {
+          if (item.title.toLowerCase().includes(q.toLowerCase())) {
+            unique.set(item.url, item);
+          }
+        }
+        return res.json({items: [...unique.values()]});
+      }
+      res.json({items: []});
+    }
+  });
+
+  app.get('/api/series', async (req, res) => {
+    const url = String(req.query.url || '').trim();
+    if (!isAllowedQesehUrl(url)) {
+      return res.status(400).json({error: 'رابط المسلسل غير صالح'});
+    }
+    try {
+      const detail = await loadSeriesDetail(url);
+      res.json(detail);
+    } catch {
+      res.status(502).json({error: 'تعذر جلب تفاصيل المسلسل والحلقات'});
+    }
+  });
+
+  app.get('/api/watch', async (req, res) => {
+    const url = String(req.query.url || '').trim();
+    const refresh = req.query.refresh === '1';
+    if (!isAllowedQesehUrl(url)) {
+      return res.status(400).json({error: 'رابط الحلقة أو الفيلم غير صالح'});
+    }
+    try {
+      const detail = await loadWatchDetail(url, refresh);
+      res.json(detail);
+    } catch {
+      res.status(502).json({error: 'تعذر جلب مشغلات الفيديو لهذه الحلقة'});
+    }
+  });
+
+  app.get('/api/resolve-server', async (req, res) => {
+    const name = String(req.query.name || '').trim();
+    const id = String(req.query.id || '').trim();
+    const refresh = req.query.refresh === '1';
+    if (!name || !id) {
+      return res.status(400).json({error: 'بيانات السيرفر ناقصة'});
+    }
+    try {
+      const resolved = await resolveWatchServer(name, id, refresh);
+      res.json(resolved);
+    } catch {
+      res.status(502).json({error: 'تعذر تجهيز السيرفر'});
+    }
+  });
+
+  // Clean HLS manifest + segment streaming proxy (eliminates CORS & IP-bound token 403s)
+  app.get('/api/hls-proxy', async (req, res) => {
+    const targetUrl = String(req.query.url || '').trim();
+    const ref = String(req.query.ref || 'https://arabhd.onl/').trim();
+    if (!isSafeExternalMediaUrl(targetUrl)) {
+      return res.status(400).send('Invalid media URL');
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': USER_AGENT,
+        'Referer': isSafeExternalMediaUrl(ref) ? ref : 'https://arabhd.onl/',
+      };
+      if (req.headers.range) {
+        headers['Range'] = String(req.headers.range);
+      }
+
+      const upstream = await fetch(targetUrl, {
+        headers,
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!upstream.ok) {
+        return res.status(upstream.status).send('Upstream error');
+      }
+
+      const contentType = upstream.headers.get('content-type') || '';
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-cache');
+
+      const isPlaylistExt =
+        targetUrl.includes('.m3u8') ||
+        targetUrl.includes('master.txt') ||
+        contentType.includes('mpegurl') ||
+        contentType.includes('x-mpegURL');
+
+      if (isPlaylistExt) {
+        const text = await upstream.text();
+        if (text.includes('#EXTM3U')) {
+          const base = new URL(upstream.url || targetUrl);
+          const rewritten = text
+            .split('\n')
+            .map((line) => {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith('#')) {
+                return line.replace(/URI="([^"]+)"/g, (_, uri) => {
+                  const abs = new URL(uri, base).toString();
+                  return `URI="/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}"`;
+                });
+              }
+              const abs = new URL(trimmed, base).toString();
+              return `/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}`;
+            })
+            .join('\n');
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+          return res.send(rewritten);
+        }
+        return res.send(text);
+      }
+
+      res.status(upstream.status);
+      if (contentType) res.setHeader('Content-Type', contentType);
+      const contentLength = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+
+      if (!upstream.body) return res.end();
+      const reader = upstream.body.getReader();
+      res.on('close', () => {
+        if (!res.writableFinished) {
+          reader.cancel().catch(() => {});
+        }
+      });
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (!res.write(value)) {
+          await new Promise<void>((resolve) => res.once('drain', resolve));
+        }
+      }
+      return res.end();
+    } catch {
+      if (!res.headersSent) {
+        return res.status(502).send('Stream proxy error');
+      }
+      return res.end();
+    }
+  });
+
+  // Streaming byte-range proxy for direct MP4 servers (e.g., Express / cloud.mail.ru)
+  app.get('/api/proxy-mp4', async (req, res) => {
+    const targetUrl = String(req.query.url || '').trim();
+    const ref = String(req.query.ref || 'https://cloud.mail.ru/').trim();
+    if (!isSafeExternalMediaUrl(targetUrl)) {
+      return res.status(400).send('Invalid MP4 URL');
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent': USER_AGENT,
+        'Referer': isSafeExternalMediaUrl(ref) ? ref : 'https://cloud.mail.ru/',
+      };
+      if (req.headers.range) {
+        headers['Range'] = String(req.headers.range);
+      }
+
+      const upstream = await fetch(targetUrl, {
+        headers,
+        signal: AbortSignal.timeout(25000),
+      });
+
+      res.status(upstream.status);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Type', 'video/mp4');
+      const contentLength = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+
+      if (!upstream.body) {
+        return res.end();
+      }
+
+      const reader = upstream.body.getReader();
+      res.on('close', () => {
+        if (!res.writableFinished) {
+          reader.cancel().catch(() => {});
+        }
+      });
+
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (!res.write(value)) {
+          await new Promise<void>((resolve) => res.once('drain', resolve));
+        }
+      }
+      res.end();
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).send('Video stream unavailable');
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const {createServer: createViteServer} = await import('vite');
+    const vite = await createViteServer({
+      server: {middlewareMode: true},
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  const port = Number(process.env.PORT || 3000);
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Eilin streaming server running on http://0.0.0.0:${port}`);
+
+    // Silent background auto-sync: keeps homepage, latest episodes, movies & series warm and up-to-date
+    const syncCatalogInBackground = async () => {
+      try {
+        const catalog = await loadHomeCatalog(true);
+        if (catalog.latestEpisodes.length > 0) {
+          setCached('catalog:latest:1', catalog.latestEpisodes, 4 * 60 * 1000);
+        }
+        if (catalog.movies.length > 0) {
+          setCached('catalog:movies:1', catalog.movies, 4 * 60 * 1000);
+        }
+        if (catalog.allSeries.length > 0) {
+          setCached('catalog:series:1', catalog.allSeries, 4 * 60 * 1000);
+        }
+      } catch {
+        // Silent background retry on next cycle
+      }
+    };
+
+    // Warm immediately after boot, then auto-sync silently every 2 minutes
+    setTimeout(syncCatalogInBackground, 400);
+    setInterval(syncCatalogInBackground, 2 * 60 * 1000);
+  });
+}
+
+createServer();
