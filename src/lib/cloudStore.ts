@@ -1,0 +1,459 @@
+import type {User} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Timestamp,
+} from 'firebase/firestore';
+import type {MediaItem, WatchHistoryItem} from '../types.ts';
+import {db, handleFirestoreError, OperationType} from './firebase.ts';
+
+export const ADMIN_EMAIL = 'ahmed.aak.1995@gmail.com';
+
+function clampStr(val: string | undefined | null, maxLen: number): string {
+  return (val || '').trim().slice(0, maxLen);
+}
+
+function safeRequiredHttpsUrl(raw: string, maxLen: number): string {
+  const trimmed = clampStr(raw, maxLen);
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('http://')) return `https://${trimmed.slice(7)}`.slice(0, maxLen);
+  return '';
+}
+
+function safeOptionalHttpUrl(raw: string | undefined | null, maxLen: number): string {
+  const trimmed = clampStr(raw, maxLen);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  return '';
+}
+
+function clampNum(val: number, min: number, max: number): number {
+  if (!Number.isFinite(val)) return min;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+export async function toFirestoreDocId(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input.trim());
+  const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  const hex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `e_${hex.slice(0, 48)}`;
+}
+
+function timestampToMs(ts: unknown): number {
+  if (!ts) return Date.now();
+  if (typeof ts === 'number') return ts;
+  if (typeof (ts as Timestamp).toMillis === 'function') {
+    return (ts as Timestamp).toMillis();
+  }
+  return Date.now();
+}
+
+export function isVerifiedAdminUser(user: User | null): boolean {
+  return Boolean(user && user.emailVerified && user.email === ADMIN_EMAIL);
+}
+
+export async function ensureUserProfile(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'مستخدم ايلين', 120);
+  const photoUrl = safeOptionalHttpUrl(user.photoURL, 600);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existingSnap.exists()) {
+    try {
+      await setDoc(ref, {
+        uid: user.uid,
+        displayName,
+        ...(photoUrl ? {photoUrl} : {}),
+        role: 'member',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    return;
+  }
+
+  const data = existingSnap.data();
+  const changed =
+    data.displayName !== displayName || (photoUrl && data.photoUrl !== photoUrl);
+  if (changed) {
+    try {
+      await updateDoc(ref, {
+        displayName,
+        ...(photoUrl ? {photoUrl} : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
+export function subscribeUserFavorites(
+  uid: string,
+  onData: (items: MediaItem[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const path = `users/${uid}/favorites`;
+  const q = query(
+    collection(db, 'users', uid, 'favorites'),
+    where('ownerId', '==', uid),
+    limit(60),
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          item: {
+            id: clampStr(data.id || d.id, 128),
+            title: clampStr(data.title, 300),
+            url: clampStr(data.url, 600),
+            poster: clampStr(data.poster, 600),
+            type: (data.type as MediaItem['type']) || 'series',
+            ...(data.episodeNumber ? {episodeNumber: clampStr(data.episodeNumber, 32)} : {}),
+            ...(data.badge ? {badge: clampStr(data.badge, 64)} : {}),
+          } satisfies MediaItem,
+          updatedAt: timestampToMs(data.updatedAt),
+        };
+      });
+      rows.sort((a, b) => b.updatedAt - a.updatedAt);
+      onData(rows.map((r) => r.item));
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export async function toggleFavoriteInCloud(
+  uid: string,
+  item: MediaItem,
+  addToCloud: boolean,
+): Promise<void> {
+  const docId = await toFirestoreDocId(item.url);
+  const path = `users/${uid}/favorites/${docId}`;
+  const ref = doc(db, 'users', uid, 'favorites', docId);
+
+  if (!addToCloud) {
+    try {
+      await deleteDoc(ref);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    return;
+  }
+
+  const safeUrl = safeRequiredHttpsUrl(item.url, 600);
+  if (!safeUrl) return;
+
+  const payload: Record<string, unknown> = {
+    id: docId,
+    ownerId: uid,
+    title: clampStr(item.title, 300) || 'عمل تركي',
+    url: safeUrl,
+    poster: safeOptionalHttpUrl(item.poster, 600),
+    type: item.type,
+    updatedAt: serverTimestamp(),
+  };
+  if (item.episodeNumber) payload.episodeNumber = clampStr(item.episodeNumber, 32);
+  if (item.badge) payload.badge = clampStr(item.badge, 64);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existingSnap.exists()) {
+    try {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    const updatePayload: Record<string, unknown> = {
+      title: payload.title,
+      poster: payload.poster,
+      updatedAt: serverTimestamp(),
+    };
+    if (payload.episodeNumber !== undefined) updatePayload.episodeNumber = payload.episodeNumber;
+    if (payload.badge !== undefined) updatePayload.badge = payload.badge;
+    try {
+      await updateDoc(ref, updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
+export function subscribeUserHistory(
+  uid: string,
+  onData: (items: WatchHistoryItem[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const path = `users/${uid}/history`;
+  const q = query(
+    collection(db, 'users', uid, 'history'),
+    where('ownerId', '==', uid),
+    limit(40),
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          url: clampStr(data.url, 600),
+          title: clampStr(data.title, 300),
+          poster: clampStr(data.poster, 600),
+          type: data.type === 'movie' ? 'movie' : 'episode',
+          ...(data.seriesTitle ? {seriesTitle: clampStr(data.seriesTitle, 300)} : {}),
+          ...(data.seriesUrl ? {seriesUrl: clampStr(data.seriesUrl, 600)} : {}),
+          ...(data.episodeNumber ? {episodeNumber: clampStr(data.episodeNumber, 32)} : {}),
+          progressSeconds: clampNum(Number(data.progressSeconds || 0), 0, 86400),
+          durationSeconds: clampNum(Number(data.durationSeconds || 0), 0, 86400),
+          updatedAt: timestampToMs(data.updatedAt),
+        } satisfies WatchHistoryItem;
+      });
+      items.sort((a, b) => b.updatedAt - a.updatedAt);
+      onData(items);
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export async function saveWatchHistoryInCloud(
+  uid: string,
+  entry: WatchHistoryItem,
+): Promise<void> {
+  const safeUrl = safeRequiredHttpsUrl(entry.url, 600);
+  if (!safeUrl) return;
+
+  const docId = await toFirestoreDocId(safeUrl);
+  const path = `users/${uid}/history/${docId}`;
+  const ref = doc(db, 'users', uid, 'history', docId);
+
+  const safeTitle = clampStr(entry.title, 300) || 'مشاهدة';
+  const safePoster = safeOptionalHttpUrl(entry.poster, 600);
+  const safeSeriesTitle = clampStr(entry.seriesTitle, 300);
+  const safeSeriesUrl = safeOptionalHttpUrl(entry.seriesUrl, 600);
+  const safeEpNum = clampStr(entry.episodeNumber, 32);
+  const progressSeconds = clampNum(entry.progressSeconds, 0, 86400);
+  const durationSeconds = clampNum(entry.durationSeconds, 0, 86400);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existingSnap.exists()) {
+    const createPayload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      title: safeTitle,
+      url: safeUrl,
+      poster: safePoster,
+      type: entry.type,
+      progressSeconds,
+      durationSeconds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (safeSeriesTitle) createPayload.seriesTitle = safeSeriesTitle;
+    if (safeSeriesUrl) createPayload.seriesUrl = safeSeriesUrl;
+    if (safeEpNum) createPayload.episodeNumber = safeEpNum;
+
+    try {
+      await setDoc(ref, createPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    return;
+  }
+
+  const prev = existingSnap.data();
+  const isNoOp =
+    Math.abs(Number(prev.progressSeconds || 0) - progressSeconds) < 3 &&
+    prev.title === safeTitle &&
+    prev.durationSeconds === durationSeconds;
+  if (isNoOp) return;
+
+  const updatePayload: Record<string, unknown> = {
+    title: safeTitle,
+    poster: safePoster,
+    progressSeconds,
+    durationSeconds,
+    updatedAt: serverTimestamp(),
+  };
+  if (safeSeriesTitle) updatePayload.seriesTitle = safeSeriesTitle;
+  if (safeSeriesUrl) updatePayload.seriesUrl = safeSeriesUrl;
+  if (safeEpNum) updatePayload.episodeNumber = safeEpNum;
+
+  try {
+    await updateDoc(ref, updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncGuestDataToCloud(
+  uid: string,
+  guestFavorites: MediaItem[],
+  guestHistory: WatchHistoryItem[],
+): Promise<void> {
+  const favBatch = guestFavorites.slice(0, 10);
+  for (const fav of favBatch) {
+    const docId = await toFirestoreDocId(fav.url);
+    const ref = doc(db, 'users', uid, 'favorites', docId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await toggleFavoriteInCloud(uid, fav, true);
+    }
+  }
+
+  const histBatch = guestHistory.slice(0, 10);
+  for (const item of histBatch) {
+    const docId = await toFirestoreDocId(item.url);
+    const ref = doc(db, 'users', uid, 'history', docId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await saveWatchHistoryInCloud(uid, item);
+    }
+  }
+}
+
+export function subscribeCuratedPicks(
+  onData: (items: MediaItem[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const path = 'curated';
+  const q = query(collection(db, 'curated'), limit(12));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          item: {
+            id: clampStr(data.id || d.id, 128),
+            title: clampStr(data.title, 300),
+            url: clampStr(data.url, 600),
+            poster: clampStr(data.poster, 600),
+            ...(data.widePoster ? {widePoster: clampStr(data.widePoster, 600)} : {}),
+            type: (data.type as MediaItem['type']) || 'series',
+            badge: clampStr(data.badge, 64) || 'مختارات الإدارة',
+            pickReason: 'daily' as const,
+          } satisfies MediaItem,
+          updatedAt: timestampToMs(data.updatedAt),
+        };
+      });
+      rows.sort((a, b) => b.updatedAt - a.updatedAt);
+      onData(rows.map((r) => r.item));
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export async function pinCuratedPickInCloud(
+  user: User,
+  item: MediaItem,
+): Promise<void> {
+  if (!isVerifiedAdminUser(user)) return;
+  const safeUrl = safeRequiredHttpsUrl(item.url, 600);
+  if (!safeUrl) return;
+  const docId = await toFirestoreDocId(safeUrl);
+  const path = `curated/${docId}`;
+  const ref = doc(db, 'curated', docId);
+
+  let snap;
+  try {
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  const safeTitle = clampStr(item.title, 300) || 'عمل مميز';
+  const safePoster = safeOptionalHttpUrl(item.poster, 600);
+  const safeWidePoster = safeOptionalHttpUrl(item.widePoster, 600);
+  const safeBadge = clampStr(item.badge, 64) || 'مختارات اليوم';
+
+  if (!snap.exists()) {
+    const createPayload: Record<string, unknown> = {
+      id: docId,
+      title: safeTitle,
+      url: safeUrl,
+      poster: safePoster,
+      type: item.type,
+      badge: safeBadge,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (safeWidePoster) createPayload.widePoster = safeWidePoster;
+    try {
+      await setDoc(ref, createPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  } else {
+    const updatePayload: Record<string, unknown> = {
+      title: safeTitle,
+      poster: safePoster,
+      badge: safeBadge,
+      updatedAt: serverTimestamp(),
+    };
+    if (safeWidePoster) updatePayload.widePoster = safeWidePoster;
+    try {
+      await updateDoc(ref, updatePayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
+export async function removeCuratedPickInCloud(user: User, url: string): Promise<void> {
+  if (!isVerifiedAdminUser(user)) return;
+  const docId = await toFirestoreDocId(url);
+  const path = `curated/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'curated', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

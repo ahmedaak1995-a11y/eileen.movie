@@ -5,6 +5,7 @@ export interface MediaItem {
   title: string;
   url: string;
   poster: string;
+  widePoster?: string;
   type: MediaType;
   episodeNumber?: string;
   badge?: string;

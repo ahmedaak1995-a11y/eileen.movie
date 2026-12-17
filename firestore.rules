@@ -1,0 +1,221 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'ahmed.aak.1995@gmail.com'
+      );
+    }
+
+    function isOptionalHttpUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https?://.*'));
+    }
+
+    function isRequiredHttpsUrl(val, maxLen) {
+      return val is string && val.size() >= 10 && val.size() <= maxLen && val.matches('^https://.*');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('photoUrl' in data) || isOptionalHttpUrl(data.photoUrl, 600))
+        && data.role is string
+        && data.role == 'member'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavoriteItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'url', 'poster', 'type', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'url', 'poster', 'type', 'episodeNumber', 'badge', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == itemId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && isRequiredHttpsUrl(data.url, 600)
+        && isOptionalHttpUrl(data.poster, 600)
+        && data.type in ['episode', 'series', 'movie']
+        && (!('episodeNumber' in data) || (data.episodeNumber is string && data.episodeNumber.size() <= 32))
+        && (!('badge' in data) || (data.badge is string && data.badge.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchHistoryEntry(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'url', 'poster', 'type', 'progressSeconds', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'url', 'poster', 'type', 'seriesTitle', 'seriesUrl', 'episodeNumber', 'progressSeconds', 'durationSeconds', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == itemId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && isRequiredHttpsUrl(data.url, 600)
+        && isOptionalHttpUrl(data.poster, 600)
+        && data.type in ['episode', 'movie']
+        && (!('seriesTitle' in data) || (data.seriesTitle is string && data.seriesTitle.size() <= 300))
+        && (!('seriesUrl' in data) || isOptionalHttpUrl(data.seriesUrl, 600))
+        && (!('episodeNumber' in data) || (data.episodeNumber is string && data.episodeNumber.size() <= 32))
+        && data.progressSeconds is number
+        && data.progressSeconds >= 0
+        && data.progressSeconds <= 86400
+        && data.durationSeconds is number
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 86400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCuratedPick(data, pickId) {
+      return data.keys().hasAll(['id', 'title', 'url', 'poster', 'type', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'url', 'poster', 'widePoster', 'type', 'badge', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == pickId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && isRequiredHttpsUrl(data.url, 600)
+        && isOptionalHttpUrl(data.poster, 600)
+        && (!('widePoster' in data) || isOptionalHttpUrl(data.widePoster, 600))
+        && data.type in ['episode', 'series', 'movie']
+        && (!('badge' in data) || (data.badge is string && data.badge.size() <= 64))
+        && isValidId(data.createdBy)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+
+      match /favorites/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidFavoriteItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidFavoriteItem(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'poster', 'episodeNumber', 'badge', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+
+      match /history/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchHistoryEntry(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchHistoryEntry(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'poster',
+            'seriesTitle',
+            'seriesUrl',
+            'episodeNumber',
+            'progressSeconds',
+            'durationSeconds',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+    }
+
+    match /curated/{pickId} {
+      allow get: if isValidId(pickId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(pickId)
+        && isValidCuratedPick(incoming(), pickId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(pickId)
+        && isValidCuratedPick(incoming(), pickId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'poster', 'widePoster', 'badge', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(pickId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list, create, update, delete: if false;
+    }
+  }
+}

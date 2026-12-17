@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'http';
 import * as cheerio from 'cheerio';
 import path from 'path';
 import fs from 'fs';
@@ -11,6 +12,7 @@ import type {
   WatchDetail,
   WatchServer,
 } from './src/types.ts';
+import {createApiV1Router, type CatalogCategory} from './server/apiV1.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -777,12 +779,33 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
       throw new Error('تعذر جلب كتالوج المصدر حالياً');
     }
 
-    const featured = buildDailyFeatured(
+    const featuredRaw = buildDailyFeatured(
       latestEpisodes,
       movies,
       allSeries,
       completedSeries,
       todayKey,
+    );
+
+    // Verify true widescreen -large banners in parallel for Hero & Intro crispness
+    const featured = await Promise.all(
+      featuredRaw.map(async (item) => {
+        if (!item.poster || !/-long(\.\w+)$/i.test(item.poster)) return item;
+        const candidate = item.poster.replace(/-long(\.\w+)$/i, '-large$1');
+        try {
+          const check = await fetch(candidate, {
+            method: 'HEAD',
+            headers: {'User-Agent': USER_AGENT},
+            signal: AbortSignal.timeout(2200),
+          });
+          if (check.ok) {
+            return {...item, widePoster: candidate};
+          }
+        } catch {
+          // Keep original poster fallback cleanly
+        }
+        return item;
+      }),
     );
 
     const catalog: HomeCatalog = {
@@ -979,10 +1002,121 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
   });
 }
 
+async function loadCatalogPage(category: CatalogCategory, page: number): Promise<MediaItem[]> {
+  let pathSegment = '/recently-added/';
+  if (category === 'series') pathSegment = '/find/';
+  else if (category === 'movies') pathSegment = '/category/yeni-filmler/';
+  else if (category === 'archive') pathSegment = '/category/alarshif/';
+
+  const targetUrl = page > 1 ? `${BASE_URL}${pathSegment}page/${page}/` : `${BASE_URL}${pathSegment}`;
+  const cacheKey = `catalog:${category}:${page}`;
+  const {fresh, stale} = getCached<MediaItem[]>(cacheKey);
+  if (fresh) return fresh;
+
+  try {
+    const html = await fetchTextWithRetry(targetUrl);
+    const items = parseArticles(html);
+    setCached(cacheKey, items, 4 * 60 * 1000);
+    return items;
+  } catch (err) {
+    if (stale) return stale;
+    throw err;
+  }
+}
+
+async function searchCatalog(query: string): Promise<MediaItem[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const cacheKey = `search:${q.toLowerCase()}`;
+  const {fresh} = getCached<MediaItem[]>(cacheKey);
+  if (fresh) return fresh;
+
+  try {
+    const html = await fetchTextWithRetry(`${BASE_URL}/?s=${encodeURIComponent(q)}`);
+    const items = parseArticles(html);
+    setCached(cacheKey, items, 4 * 60 * 1000);
+    return items;
+  } catch {
+    const home = getCached<HomeCatalog>('home_catalog_v1').stale;
+    if (home) {
+      const all = [
+        ...home.allSeries,
+        ...home.movies,
+        ...home.latestEpisodes,
+        ...home.completedSeries,
+      ];
+      const unique = new Map<string, MediaItem>();
+      for (const item of all) {
+        if (item.title.toLowerCase().includes(q.toLowerCase())) {
+          unique.set(item.url, item);
+        }
+      }
+      return [...unique.values()];
+    }
+    return [];
+  }
+}
+
+async function resolveUnifiedStreams(url: string, bypassCache = false): Promise<ResolvedStream[]> {
+  const cacheKey = `unified:${canonicalUrl(url)}`;
+  if (!bypassCache) {
+    const {fresh} = getCached<ResolvedStream[]>(cacheKey);
+    if (fresh && fresh.length > 0) return fresh;
+  }
+
+  return coalesce(cacheKey, async () => {
+    const detail = await loadWatchDetail(url, bypassCache);
+    const directServers = detail.servers.filter((s) => s.kind !== 'embed');
+    const embedServers = detail.servers.filter((s) => s.kind === 'embed');
+
+    const directResults = await Promise.allSettled(
+      directServers.slice(0, 6).map((srv) => resolveWatchServer(srv.name, srv.id, bypassCache)),
+    );
+
+    const working: ResolvedStream[] = [];
+    for (const r of directResults) {
+      if (r.status === 'fulfilled' && r.value.mode !== 'unavailable') {
+        working.push(r.value);
+      }
+    }
+
+    if (embedServers.length > 0) {
+      const embedResults = await Promise.allSettled(
+        embedServers.slice(0, 3).map((srv) => resolveWatchServer(srv.name, srv.id, bypassCache)),
+      );
+      for (const r of embedResults) {
+        if (r.status === 'fulfilled' && r.value.mode !== 'unavailable') {
+          working.push(r.value);
+        }
+      }
+    }
+
+    if (working.length > 0) {
+      setCached(cacheKey, working, 90 * 1000);
+    }
+    return working;
+  });
+}
+
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json());
+
+  // External Mobile & TV App Content API v1
+  app.use(
+    '/api/v1',
+    createApiV1Router({
+      isAllowedQesehUrl,
+      loadHomeCatalog,
+      loadCatalogPage,
+      searchCatalog,
+      loadSeriesDetail,
+      loadWatchDetail,
+      resolveUnifiedStreams,
+    }),
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true});
@@ -1002,26 +1136,17 @@ async function createServer() {
   });
 
   app.get('/api/catalog', async (req, res) => {
-    const category = String(req.query.category || 'latest');
+    const rawCategory = String(req.query.category || 'latest');
+    const category: CatalogCategory =
+      rawCategory === 'series' || rawCategory === 'movies' || rawCategory === 'archive'
+        ? rawCategory
+        : 'latest';
     const page = Math.max(1, Math.min(50, parseInt(String(req.query.page || '1'), 10) || 1));
 
-    let pathSegment = '/recently-added/';
-    if (category === 'series') pathSegment = '/find/';
-    else if (category === 'movies') pathSegment = '/category/yeni-filmler/';
-    else if (category === 'archive') pathSegment = '/category/alarshif/';
-
-    const targetUrl = page > 1 ? `${BASE_URL}${pathSegment}page/${page}/` : `${BASE_URL}${pathSegment}`;
-    const cacheKey = `catalog:${category}:${page}`;
-    const {fresh, stale} = getCached<MediaItem[]>(cacheKey);
-    if (fresh) return res.json({items: fresh, page, category});
-
     try {
-      const html = await fetchTextWithRetry(targetUrl);
-      const items = parseArticles(html);
-      setCached(cacheKey, items, 4 * 60 * 1000);
+      const items = await loadCatalogPage(category, page);
       res.json({items, page, category});
     } catch {
-      if (stale) return res.json({items: stale, page, category});
       res.status(502).json({error: 'تعذر تحميل القائمة المطلوبة', items: []});
     }
   });
@@ -1029,34 +1154,8 @@ async function createServer() {
   app.get('/api/search', async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (!q) return res.json({items: []});
-    const cacheKey = `search:${q.toLowerCase()}`;
-    const {fresh} = getCached<MediaItem[]>(cacheKey);
-    if (fresh) return res.json({items: fresh});
-
-    try {
-      const html = await fetchTextWithRetry(`${BASE_URL}/?s=${encodeURIComponent(q)}`);
-      const items = parseArticles(html);
-      setCached(cacheKey, items, 4 * 60 * 1000);
-      res.json({items});
-    } catch {
-      const home = getCached<HomeCatalog>('home_catalog_v1').stale;
-      if (home) {
-        const all = [
-          ...home.allSeries,
-          ...home.movies,
-          ...home.latestEpisodes,
-          ...home.completedSeries,
-        ];
-        const unique = new Map<string, MediaItem>();
-        for (const item of all) {
-          if (item.title.toLowerCase().includes(q.toLowerCase())) {
-            unique.set(item.url, item);
-          }
-        }
-        return res.json({items: [...unique.values()]});
-      }
-      res.json({items: []});
-    }
+    const items = await searchCatalog(q);
+    res.json({items});
   });
 
   app.get('/api/series', async (req, res) => {
@@ -1098,6 +1197,22 @@ async function createServer() {
       res.json(resolved);
     } catch {
       res.status(502).json({error: 'تعذر تجهيز السيرفر'});
+    }
+  });
+
+  // Unified single-player stream resolver: probes native HLS/MP4 sources in parallel and builds a seamless failover queue
+  app.get('/api/resolve-unified', async (req, res) => {
+    const url = String(req.query.url || '').trim();
+    const refresh = req.query.refresh === '1';
+    if (!isAllowedQesehUrl(url)) {
+      return res.status(400).json({error: 'رابط الحلقة أو الفيلم غير صالح'});
+    }
+
+    try {
+      const streams = await resolveUnifiedStreams(url, refresh);
+      res.json({streams});
+    } catch {
+      res.status(502).json({error: 'تعذر تجهيز البث المباشر حالياً', streams: []});
     }
   });
 
@@ -1214,6 +1329,9 @@ async function createServer() {
       });
 
       res.status(upstream.status);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Range');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Content-Type', 'video/mp4');
       const contentLength = upstream.headers.get('content-length');
@@ -1249,10 +1367,16 @@ async function createServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        ws: {server: httpServer},
+        hmr: process.env.DISABLE_HMR === 'true' ? false : true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1267,7 +1391,7 @@ async function createServer() {
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Eilin streaming server running on http://0.0.0.0:${port}`);
 
     // Silent background auto-sync: keeps homepage, latest episodes, movies & series warm and up-to-date

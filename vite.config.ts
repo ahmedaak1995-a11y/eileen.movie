@@ -18,9 +18,12 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'assets/aistudio/1796920955082_66d80271.png',
           'assets/eilin-logo-cutout.png',
+          'assets/eilin-icon-64.png',
+          'assets/eilin-icon-192.png',
+          'assets/eilin-icon-512.png',
           'assets/splash-backdrop.jpg',
+          'assets/splash-backdrop-4k.jpg',
         ],
         manifest: {
           id: '/',
@@ -57,6 +60,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

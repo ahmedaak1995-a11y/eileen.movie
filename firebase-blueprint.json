@@ -1,0 +1,272 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Signed-in Eilin viewer profile with non-sensitive display metadata and locked member role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "FavoriteItem": {
+      "title": "FavoriteItem",
+      "description": "A series, episode, or movie bookmarked by a user for cross-device sync.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "poster": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "type": {
+          "type": "string",
+          "enum": ["episode", "series", "movie"]
+        },
+        "episodeNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "url", "poster", "type", "createdAt", "updatedAt"]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "Playback progress and resume state synced across user devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "poster": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "type": {
+          "type": "string",
+          "enum": ["episode", "movie"]
+        },
+        "seriesTitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "seriesUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "episodeNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "progressSeconds": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "url",
+        "poster",
+        "type",
+        "progressSeconds",
+        "durationSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CuratedPick": {
+      "title": "CuratedPick",
+      "description": "Admin-curated featured drama or movie persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "poster": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "widePoster": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "type": {
+          "type": "string",
+          "enum": ["episode", "series", "movie"]
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "url", "poster", "type", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin marker document granting curated spotlight management access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Viewer profile document strictly isolated to its authenticated owner."
+    },
+    "/users/{userId}/favorites/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/FavoriteItem"
+      },
+      "description": "Cross-device cloud favorites saved by the authenticated user."
+    },
+    "/users/{userId}/history/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/WatchHistoryEntry"
+      },
+      "description": "Cross-device watch history and playback resume positions."
+    },
+    "/curated/{pickId}": {
+      "schema": {
+        "$ref": "#/entities/CuratedPick"
+      },
+      "description": "Shared curated spotlight items managed by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Admin role membership lookup collection (server-console managed)."
+    }
+  }
+}

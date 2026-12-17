@@ -13,6 +13,13 @@
     scroll-behavior: smooth;
     background-color: #07080D;
     color: #F4F5F8;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  img {
+    image-rendering: high-quality;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -34,59 +41,52 @@
   scrollbar-width: none;
 }
 
-/* Cinematic Turkish Drama Poster & Cutout Logo Splash Animations (Compositor-Only) */
+/* Cinematic Turkish Drama 4K Backdrop & Cutout Logo Splash Animations (Blur-Free 1:1 Sharpness) */
 @keyframes splashPosterKenBurns {
   0% {
-    opacity: 0.25;
-    transform: scale(1.12) translate3d(0, 1.5%, 0);
-    filter: blur(8px) brightness(0.65) saturate(1.05);
+    opacity: 0.35;
+    transform: scale(1.08) translate3d(0, 1%, 0);
   }
   30% {
-    opacity: 0.92;
-    filter: blur(0px) brightness(0.88) saturate(1.16);
+    opacity: 0.96;
   }
   100% {
-    opacity: 0.85;
-    transform: scale(1.03) translate3d(0, -1%, 0);
-    filter: blur(0px) brightness(0.82) saturate(1.12);
+    opacity: 0.9;
+    transform: scale(1.01) translate3d(0, -0.8%, 0);
   }
 }
 
 @keyframes splashBackdropGlow {
   0% {
     opacity: 0;
-    transform: scale(0.62);
+    transform: scale(0.68);
   }
   40% {
-    opacity: 0.92;
-    transform: scale(1.05);
+    opacity: 0.88;
+    transform: scale(1.04);
   }
   100% {
-    opacity: 0.72;
-    transform: scale(1.16);
+    opacity: 0.68;
+    transform: scale(1.14);
   }
 }
 
 @keyframes splashLogoCinema {
   0% {
     opacity: 0;
-    transform: perspective(900px) rotateX(14deg) scale(0.72) translate3d(0, 28px, 0);
-    filter: blur(14px) brightness(0.75) drop-shadow(0 0 0 rgba(244, 63, 94, 0));
+    transform: perspective(1100px) rotateX(10deg) scale(0.84) translate3d(0, 20px, 0);
   }
-  38% {
+  40% {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) scale(1.05) translate3d(0, -4px, 0);
-    filter: blur(0px) brightness(1.08) drop-shadow(0 24px 48px rgba(244, 63, 94, 0.55));
+    transform: perspective(1100px) rotateX(0deg) scale(1.03) translate3d(0, -2px, 0);
   }
-  64% {
+  70% {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) scale(1) translate3d(0, 0, 0);
-    filter: blur(0px) brightness(1.02) drop-shadow(0 20px 42px rgba(251, 146, 60, 0.48));
+    transform: perspective(1100px) rotateX(0deg) scale(1) translate3d(0, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: perspective(900px) rotateX(0deg) scale(1.025) translate3d(0, -3px, 0);
-    filter: blur(0px) brightness(1.05) drop-shadow(0 24px 52px rgba(244, 63, 94, 0.52));
+    transform: perspective(1100px) rotateX(0deg) scale(1.015) translate3d(0, -2px, 0);
   }
 }
 
