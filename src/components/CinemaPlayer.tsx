@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import Hls from 'hls.js';
 import {
+  Check,
   FastForward,
   Maximize,
   Minimize,
@@ -9,6 +10,7 @@ import {
   Play,
   RefreshCw,
   Rewind,
+  Server,
   Settings,
   SkipForward,
   Volume2,
@@ -26,6 +28,9 @@ interface CinemaPlayerProps {
   externalLoading?: boolean;
   hasNextEpisode?: boolean;
   nextEpisodeTitle?: string;
+  autoPlayNext?: boolean;
+  showWatermark?: boolean;
+  watermarkPosition?: 'top-right' | 'top-left';
   onNextEpisode?: () => void;
   onRefreshServers?: () => void;
   onProgress?: (currentTime: number, duration: number) => void;
@@ -65,6 +70,9 @@ export function CinemaPlayer({
   externalLoading = false,
   hasNextEpisode = false,
   nextEpisodeTitle,
+  autoPlayNext = true,
+  showWatermark = true,
+  watermarkPosition = 'top-right',
   onNextEpisode,
   onRefreshServers,
   onProgress,
@@ -91,6 +99,7 @@ export function CinemaPlayer({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [forceProxy, setForceProxy] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [switchingServer, setSwitchingServer] = useState<string | null>(null);
   const retriedUnifiedRef = useRef(false);
 
   // Native theater player states
@@ -108,8 +117,9 @@ export function CinemaPlayer({
   const [isExpandedFullscreen, setIsExpandedFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
+  const [showServersMenu, setShowServersMenu] = useState(false);
   const showSettingsRef = useRef(false);
-  showSettingsRef.current = showSettings;
+  showSettingsRef.current = showSettings || showServersMenu;
   const [qualities, setQualities] = useState<QualityLevel[]>([]);
   const [activeQuality, setActiveQuality] = useState(-1);
 
@@ -139,13 +149,13 @@ export function CinemaPlayer({
   }, [clearHideTimer]);
 
   useEffect(() => {
-    if (showSettings) {
+    if (showSettings || showServersMenu) {
       clearHideTimer();
       setShowControls(true);
     } else {
       scheduleHideControls();
     }
-  }, [showSettings, clearHideTimer, scheduleHideControls]);
+  }, [showSettings, showServersMenu, clearHideTimer, scheduleHideControls]);
 
   useEffect(() => {
     return () => clearHideTimer();
@@ -161,6 +171,7 @@ export function CinemaPlayer({
     setStreamIdx(0);
     setStreamError(null);
     setForceProxy(false);
+    setSwitchingServer(null);
     setIsPlaying(false);
     setIsBuffering(false);
     setCurrentTime(0);
@@ -170,6 +181,7 @@ export function CinemaPlayer({
     setAutoNextCountdown(null);
     setShowControls(true);
     setShowSettings(false);
+    setShowServersMenu(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episodeUrl]);
 
@@ -267,6 +279,54 @@ export function CinemaPlayer({
 
   const advanceFailoverRef = useRef(advanceSilentFailover);
   advanceFailoverRef.current = advanceSilentFailover;
+
+  // Switch directly to a chosen streaming server inside the player (preserving current playback time)
+  const handleSelectServer = useCallback(
+    async (serverName: string, serverId?: string) => {
+      const video = videoRef.current;
+      if (video && Number.isFinite(video.currentTime) && video.currentTime > 3) {
+        resumePositionRef.current = video.currentTime;
+      }
+      restoredSeekRef.current = false;
+      setForceProxy(false);
+      setStreamError(null);
+      setShowSettings(false);
+      setShowServersMenu(false);
+
+      const existingIdx = streams.findIndex(
+        (s) => s.name.trim().toLowerCase() === serverName.trim().toLowerCase(),
+      );
+      if (existingIdx !== -1) {
+        setStreamIdx(existingIdx);
+        return;
+      }
+
+      if (!serverId) return;
+      setSwitchingServer(serverName);
+      try {
+        const res = await fetch(
+          `/api/resolve-server?name=${encodeURIComponent(serverName)}&id=${encodeURIComponent(serverId)}&refresh=1`,
+        );
+        if (res.ok) {
+          const resolved: ResolvedStream = await res.json();
+          if (resolved.mode !== 'unavailable') {
+            setStreams((prev) => {
+              const next = [...prev, resolved];
+              setStreamIdx(next.length - 1);
+              return next;
+            });
+          } else {
+            setStreamError(resolved.error || `السيرفر ${serverName} غير متاح حالياً`);
+          }
+        }
+      } catch {
+        setStreamError(`تعذر الاتصال بالسيرفر ${serverName}`);
+      } finally {
+        setSwitchingServer(null);
+      }
+    },
+    [streams],
+  );
 
   // Automatic next-episode countdown timer
   useEffect(() => {
@@ -725,62 +785,205 @@ export function CinemaPlayer({
             : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] group select-none'
       }
     >
-      {/* Persistent Ultra-HD 4K Transparent Cutout Broadcast Watermark Locked in Top-Right */}
-      <div
-        dir="rtl"
-        aria-hidden="true"
-        className="pointer-events-none select-none absolute top-[max(0.85rem,env(safe-area-inset-top))] right-[max(0.85rem,env(safe-area-inset-right))] sm:top-[max(1.1rem,env(safe-area-inset-top))] sm:right-[max(1.1rem,env(safe-area-inset-right))] z-40 animate-player-bug"
-      >
-        <div className="relative flex items-center justify-center px-2 py-1.5 rounded-2xl bg-[#07080D]/45 backdrop-blur-md border border-white/[0.1] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.85)] overflow-hidden">
-          <div
-            className="pointer-events-none absolute -inset-3 rounded-full animate-player-logo-glow"
-            style={{
-              background:
-                'radial-gradient(circle at 50% 50%, rgba(244,63,94,0.28), rgba(251,146,60,0.16) 45%, transparent 72%)',
-            }}
-          />
-          <div
-            className="pointer-events-none absolute inset-y-0 w-12 animate-player-logo-sheen"
-            style={{
-              background:
-                'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.26) 50%, transparent 100%)',
-            }}
-          />
-          <img
-            src="/assets/eilin-logo-cutout.png"
-            alt="شعار ايلين"
-            loading="eager"
-            decoding="sync"
-            referrerPolicy="no-referrer"
-            className="relative h-8 sm:h-10 lg:h-11 2xl:h-12 w-auto object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] animate-player-logo-float"
-          />
+      {/* Persistent Ultra-HD 4K Transparent Cutout Broadcast Watermark Locked in Corner */}
+      {showWatermark && (
+        <div
+          dir="rtl"
+          aria-hidden="true"
+          className={`pointer-events-none select-none absolute top-[max(0.85rem,env(safe-area-inset-top))] sm:top-[max(1.1rem,env(safe-area-inset-top))] z-40 animate-player-bug ${
+            watermarkPosition === 'top-left'
+              ? 'left-[max(0.85rem,env(safe-area-inset-left))] sm:left-[max(1.1rem,env(safe-area-inset-left))]'
+              : 'right-[max(0.85rem,env(safe-area-inset-right))] sm:right-[max(1.1rem,env(safe-area-inset-right))]'
+          }`}
+        >
+          <div className="relative flex items-center justify-center px-2 py-1.5 rounded-2xl bg-[#07080D]/45 backdrop-blur-md border border-white/[0.1] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.85)] overflow-hidden">
+            <div
+              className="pointer-events-none absolute -inset-3 rounded-full animate-player-logo-glow"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 50%, rgba(244,63,94,0.28), rgba(251,146,60,0.16) 45%, transparent 72%)',
+              }}
+            />
+            <div
+              className="pointer-events-none absolute inset-y-0 w-12 animate-player-logo-sheen"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.26) 50%, transparent 100%)',
+              }}
+            />
+            <img
+              src="/assets/eilin-logo-cutout.png"
+              alt="شعار ايلين"
+              loading="eager"
+              decoding="sync"
+              referrerPolicy="no-referrer"
+              className="relative h-8 sm:h-10 lg:h-11 2xl:h-12 w-auto object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] animate-player-logo-float"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Top-Left Corner Fullscreen Affordance for Embed/Expanded Modes */}
-      {(showingIframe || isEffectiveFullscreen) && !isLoading && !streamError && (
-        <div className="pointer-events-none absolute top-[max(0.85rem,env(safe-area-inset-top))] left-[max(0.85rem,env(safe-area-inset-left))] sm:top-[max(1.1rem,env(safe-area-inset-top))] sm:left-[max(1.1rem,env(safe-area-inset-left))] z-30">
+      {/* Top In-Player Action Bar (Exclusive Server Switcher + Fullscreen in Embed/Active Modes) */}
+      {!isLoading && (servers.length > 0 || streams.length > 0) && (
+        <div
+          className={`pointer-events-none absolute top-[max(0.85rem,env(safe-area-inset-top))] sm:top-[max(1.1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2 transition-opacity duration-200 ${
+            watermarkPosition === 'top-left'
+              ? 'right-[max(0.85rem,env(safe-area-inset-right))] sm:right-[max(1.1rem,env(safe-area-inset-right))]'
+              : 'left-[max(0.85rem,env(safe-area-inset-left))] sm:left-[max(1.1rem,env(safe-area-inset-left))]'
+          } ${
+            showControls || !isPlaying || showingIframe || showServersMenu
+              ? 'opacity-100'
+              : 'opacity-0'
+          }`}
+        >
           <button
             type="button"
-            onClick={toggleFullscreen}
-            aria-label={isEffectiveFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
-            className={`tv-focusable pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] min-w-[40px] px-3 py-2 rounded-xl bg-black/75 hover:bg-black/90 backdrop-blur-md border border-white/15 text-xs sm:text-sm font-semibold text-white shadow-xl transition-opacity duration-200 cursor-pointer ${
-              showControls || !isPlaying || showingIframe
-                ? 'opacity-100'
-                : 'opacity-0 pointer-events-none'
-            }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowSettings(false);
+              setShowServersMenu((s) => !s);
+            }}
+            className="tv-focusable pointer-events-auto inline-flex items-center gap-2 min-h-[40px] px-3 py-2 rounded-xl bg-black/75 hover:bg-black/90 backdrop-blur-md border border-amber-400/35 text-xs sm:text-sm font-semibold text-white shadow-xl cursor-pointer"
           >
-            {isEffectiveFullscreen ? (
-              <>
-                <Minimize className="w-4 h-4 text-amber-400" />
-                <span>تصغير</span>
-              </>
-            ) : (
-              <>
-                <Maximize className="w-4 h-4 text-amber-400" />
-                <span className="hidden sm:inline">ملء الشاشة</span>
-              </>
-            )}
+            <Server className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="max-w-[140px] truncate">
+              {switchingServer
+                ? `جاري تشغيل ${switchingServer}...`
+                : activeStream?.label || activeStream?.name || 'اختر السيرفر'}
+            </span>
+          </button>
+
+          {(showingIframe || isEffectiveFullscreen) && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+              }}
+              aria-label={isEffectiveFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
+              className="tv-focusable pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] min-w-[40px] px-3 py-2 rounded-xl bg-black/75 hover:bg-black/90 backdrop-blur-md border border-white/15 text-xs sm:text-sm font-semibold text-white shadow-xl cursor-pointer"
+            >
+              {isEffectiveFullscreen ? (
+                <>
+                  <Minimize className="w-4 h-4 text-amber-400" />
+                  <span>تصغير</span>
+                </>
+              ) : (
+                <>
+                  <Maximize className="w-4 h-4 text-amber-400" />
+                  <span className="hidden sm:inline">ملء الشاشة</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Exclusive In-Player Multi-Server Switcher Drawer */}
+      {showServersMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-3 sm:inset-x-auto sm:left-4 top-16 sm:w-96 max-h-[75%] overflow-y-auto z-40 rounded-2xl bg-[#0D101B]/95 backdrop-blur-xl border border-white/15 p-4 shadow-2xl space-y-3 animate-view-enter"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Server className="w-4 h-4 text-amber-400" />
+                <span>سيرفرات البث المتاحة ({Math.max(servers.length, streams.length)})</span>
+              </h3>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                التبديل مباشر داخل مشغل ايلين بدون إعلانات
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowServersMenu(false)}
+              aria-label="إغلاق قائمة السيرفرات"
+              className="tv-focusable min-w-[36px] min-h-[36px] rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center text-zinc-300 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {(servers.length > 0
+              ? servers.map((srv) => {
+                  const matchedStream = streams.find(
+                    (s) => s.name.trim().toLowerCase() === srv.name.trim().toLowerCase(),
+                  );
+                  const isActive =
+                    activeStream?.name.trim().toLowerCase() === srv.name.trim().toLowerCase();
+                  return {
+                    key: `${srv.name}-${srv.id}`,
+                    name: srv.name,
+                    id: srv.id,
+                    label: matchedStream?.label || srv.label || srv.name,
+                    mode: matchedStream?.mode,
+                    quality: matchedStream?.quality,
+                    isActive,
+                  };
+                })
+              : streams.map((st, idx) => ({
+                  key: `${st.name}-${idx}`,
+                  name: st.name,
+                  id: st.embedUrl || st.url,
+                  label: st.label || st.name,
+                  mode: st.mode,
+                  quality: st.quality,
+                  isActive: idx === streamIdx,
+                }))
+            ).map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                onClick={() => handleSelectServer(entry.name, entry.id)}
+                className={`tv-focusable w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                  entry.isActive
+                    ? 'bg-gradient-to-l from-amber-500/20 to-rose-500/20 border-amber-400 text-white'
+                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-200'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-bold truncate">{entry.label}</p>
+                  <p className="text-[11px] text-zinc-400 flex items-center gap-1.5 mt-0.5">
+                    <span>
+                      {entry.mode === 'hls'
+                        ? 'بث مباشر فائق السرعة HLS'
+                        : entry.mode === 'mp4'
+                          ? 'ملف مباشر HD MP4'
+                          : entry.mode === 'iframe'
+                            ? 'مشغل مدمج محمي'
+                            : 'جاهز للتشغيل'}
+                    </span>
+                    {entry.quality && (
+                      <>
+                        <span>·</span>
+                        <span className="text-amber-300 font-mono-nums">{entry.quality}</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+                {entry.isActive && (
+                  <span className="w-6 h-6 rounded-full bg-amber-400 text-black flex items-center justify-center shrink-0">
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              retriedUnifiedRef.current = false;
+              setRefreshNonce((n) => n + 1);
+              onRefreshServers?.();
+              setShowServersMenu(false);
+            }}
+            className="tv-focusable w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-amber-300 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>إعادة فحص وتحديث كافة السيرفرات</span>
           </button>
         </div>
       )}
@@ -873,7 +1076,7 @@ export function CinemaPlayer({
           allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
           allowFullScreen
           referrerPolicy="no-referrer"
-          sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
+          sandbox="allow-scripts allow-same-origin allow-presentation"
         />
       )}
 
@@ -905,7 +1108,7 @@ export function CinemaPlayer({
                 setIsPlaying(false);
                 clearHideTimer();
                 setShowControls(true);
-                if (hasNextEpisode && onNextEpisodeRef.current) {
+                if (autoPlayNext && hasNextEpisode && onNextEpisodeRef.current) {
                   setAutoNextCountdown(4);
                 }
               }}
@@ -1113,10 +1316,26 @@ export function CinemaPlayer({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettings(false);
+                      setShowServersMenu((s) => !s);
+                    }}
+                    aria-label="تبديل السيرفر"
+                    className="tv-focusable hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-amber-500/20 border border-white/10 text-amber-300 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Server className="w-4 h-4" />
+                    <span>السيرفرات</span>
+                  </button>
+
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={() => setShowSettings((s) => !s)}
+                      onClick={() => {
+                        setShowServersMenu(false);
+                        setShowSettings((s) => !s);
+                      }}
                       aria-label="إعدادات الجودة والسرعة"
                       className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-200 hover:bg-white/10 transition-colors cursor-pointer"
                     >

@@ -13,6 +13,34 @@ import type {
   WatchServer,
 } from './src/types.ts';
 import {createApiV1Router, type CatalogCategory} from './server/apiV1.ts';
+import {
+  addOrUpdateCuratedItem,
+  bumpPlatformRevision,
+  customEntryToMediaItem,
+  customEntryUrl,
+  customEpisodeUrl,
+  deleteCustomMedia,
+  getAdminSnapshot,
+  getPlatformRevision,
+  getSiteSettings,
+  removeCuratedItem,
+  reorderCuratedItems,
+  subscribePlatformUpdates,
+  toggleHiddenUrl,
+  updateSiteSettings,
+  upsertCustomMedia,
+} from './server/adminStore.ts';
+import {
+  clearAdminSessionCookie,
+  createSessionToken,
+  getAuthenticatedAdmin,
+  isAdminSetupNeeded,
+  requireAdminAuth,
+  setAdminSessionCookie,
+  setupInitialAdmin,
+  updateAdminCredentials,
+  verifyAdminCredentials,
+} from './server/adminAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,7 +86,12 @@ function setCached<T>(key: string, data: T, ttlMs = 3 * 60 * 1000, staleMs = 12 
   });
 }
 
+function isCustomEilinUrl(rawUrl: string): boolean {
+  return rawUrl.startsWith('eilin://custom/');
+}
+
 function isAllowedQesehUrl(rawUrl: string): boolean {
+  if (isCustomEilinUrl(rawUrl)) return true;
   try {
     const u = new URL(rawUrl);
     return (
@@ -465,21 +498,21 @@ async function resolveWatchServer(
     }
     if (key === 'ok') {
       return {
-        embedUrl: `https://ok.ru/videoembed/${id}?autoplay=1`,
+        embedUrl: `https://ok.ru/videoembed/${id}?autoplay=1&nochat=1`,
         referer: 'https://ok.ru/',
         canUnpack: false,
       };
     }
     if (key === 'dailymotion') {
       return {
-        embedUrl: `https://www.dailymotion.com/embed/video/${id}?autoplay=1&ui-logo=0&sharing-enable=0`,
+        embedUrl: `https://www.dailymotion.com/embed/video/${id}?autoplay=1&ui-logo=0&sharing-enable=0&queue-enable=false`,
         referer: 'https://www.dailymotion.com/',
         canUnpack: false,
       };
     }
     if (key === 'youtube' || key === 'youtube_in') {
       return {
-        embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1`,
+        embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&modestbranding=1`,
         referer: 'https://www.youtube.com/',
         canUnpack: false,
       };
@@ -498,6 +531,8 @@ async function resolveWatchServer(
     };
   };
 
+  const meta = getServerMeta(name);
+
   // Express -> cloud.mail.ru direct MP4 resolution with byte-range proxy
   if (key === 'express' && id.includes('cloud.mail.ru/public/')) {
     try {
@@ -505,6 +540,7 @@ async function resolveWatchServer(
       if (isEmbedUnavailable(html)) {
         const dead: ResolvedStream = {
           name,
+          label: meta.label,
           mode: 'unavailable',
           url: '',
           embedUrl: id,
@@ -519,10 +555,12 @@ async function resolveWatchServer(
         const directMp4 = `${weblinkMatch[1]}/${publicPath}`;
         const resolved: ResolvedStream = {
           name,
+          label: meta.label,
           mode: 'mp4',
           url: `/api/proxy-mp4?url=${encodeURIComponent(directMp4)}`,
           embedUrl: id,
           quality: 'HD MP4',
+          isAdFree: true,
         };
         setCached(cacheKey, resolved, 2 * 60 * 1000);
         return resolved;
@@ -530,12 +568,68 @@ async function resolveWatchServer(
     } catch {
       const dead: ResolvedStream = {
         name,
+        label: meta.label,
         mode: 'unavailable',
         url: '',
         embedUrl: id,
         error: 'تعذر الوصول إلى خادم Express',
       };
       return dead;
+    }
+  }
+
+  // OK.ru -> Try extracting direct ad-free HLS / HD MP4 from data-options before iframe fallback
+  if (key === 'ok') {
+    const okEmbed = `https://ok.ru/videoembed/${id}?autoplay=1&nochat=1`;
+    try {
+      const html = await fetchTextWithRetry(okEmbed, {'Referer': 'https://ok.ru/'}, 1, 6500);
+      const $ok = cheerio.load(html);
+      const rawOptions = $ok('[data-options]').attr('data-options');
+      if (rawOptions) {
+        const parsed = JSON.parse(rawOptions) as {
+          flashvars?: {metadata?: string};
+        };
+        if (parsed.flashvars?.metadata) {
+          const metaJson = JSON.parse(parsed.flashvars.metadata) as {
+            hlsManifestUrl?: string;
+            videos?: Array<{name?: string; url?: string}>;
+          };
+          if (metaJson.hlsManifestUrl && isSafeExternalMediaUrl(metaJson.hlsManifestUrl)) {
+            const resolved: ResolvedStream = {
+              name,
+              label: 'OK.ru · بث مباشر بدون إعلانات',
+              mode: 'hls',
+              url: metaJson.hlsManifestUrl,
+              proxyUrl: `/api/hls-proxy?url=${encodeURIComponent(metaJson.hlsManifestUrl)}&ref=${encodeURIComponent('https://ok.ru/')}`,
+              embedUrl: okEmbed,
+              preferProxy: true,
+              quality: 'HD HLS',
+              isAdFree: true,
+            };
+            setCached(cacheKey, resolved, 3 * 60 * 1000);
+            return resolved;
+          }
+          const rank = ['full', 'hd', 'sd', 'low', 'lowest', 'mobile'];
+          const bestVideo = (metaJson.videos || [])
+            .filter((v) => v.url && isSafeExternalMediaUrl(v.url))
+            .sort((a, b) => rank.indexOf(a.name || 'sd') - rank.indexOf(b.name || 'sd'))[0];
+          if (bestVideo?.url) {
+            const resolved: ResolvedStream = {
+              name,
+              label: `OK.ru · ${(bestVideo.name || 'HD').toUpperCase()} MP4`,
+              mode: 'mp4',
+              url: `/api/proxy-mp4?url=${encodeURIComponent(bestVideo.url)}&ref=${encodeURIComponent('https://ok.ru/')}`,
+              embedUrl: okEmbed,
+              quality: (bestVideo.name || 'HD').toUpperCase(),
+              isAdFree: true,
+            };
+            setCached(cacheKey, resolved, 3 * 60 * 1000);
+            return resolved;
+          }
+        }
+      }
+    } catch {
+      // Fallback cleanly to sandboxed embed
     }
   }
 
@@ -547,6 +641,7 @@ async function resolveWatchServer(
       if (isEmbedUnavailable(html)) {
         const dead: ResolvedStream = {
           name,
+          label: meta.label,
           mode: 'unavailable',
           url: '',
           embedUrl,
@@ -565,12 +660,14 @@ async function resolveWatchServer(
           const isIpBound = hls.includes('&i=') || hls.includes('&asn=') || hls.includes('/stream/');
           const resolved: ResolvedStream = {
             name,
+            label: meta.label,
             mode: 'hls',
             url: hls,
             proxyUrl: `/api/hls-proxy?url=${encodeURIComponent(hls)}&ref=${encodeURIComponent(probe.bestReferer)}`,
             embedUrl,
             preferProxy: !probe.hasCorsStar || isIpBound,
             quality: 'Multi-HD HLS',
+            isAdFree: true,
           };
           setCached(cacheKey, resolved, 90 * 1000);
           return resolved;
@@ -581,10 +678,12 @@ async function resolveWatchServer(
         const mp4 = mp4Candidates[0];
         const resolved: ResolvedStream = {
           name,
+          label: meta.label,
           mode: 'mp4',
           url: `/api/proxy-mp4?url=${encodeURIComponent(mp4)}&ref=${encodeURIComponent(embedOrigin)}`,
           embedUrl,
           quality: 'HD MP4',
+          isAdFree: true,
         };
         setCached(cacheKey, resolved, 90 * 1000);
         return resolved;
@@ -592,6 +691,7 @@ async function resolveWatchServer(
 
       const dead: ResolvedStream = {
         name,
+        label: meta.label,
         mode: 'unavailable',
         url: '',
         embedUrl,
@@ -602,6 +702,7 @@ async function resolveWatchServer(
     } catch {
       const dead: ResolvedStream = {
         name,
+        label: meta.label,
         mode: 'unavailable',
         url: '',
         embedUrl,
@@ -613,9 +714,12 @@ async function resolveWatchServer(
 
   const fallback: ResolvedStream = {
     name,
+    label: meta.label,
     mode: 'iframe',
     url: embedUrl,
     embedUrl,
+    quality: 'مشغل محمي بدون نوافذ منبثقة',
+    isAdFree: true,
   };
   setCached(cacheKey, fallback, 5 * 60 * 1000);
   return fallback;
@@ -746,13 +850,47 @@ function sortEpisodesAscending(episodes: MediaItem[]): MediaItem[] {
   });
 }
 
+function applyAdminCatalogOverlays(rawCatalog: HomeCatalog): HomeCatalog {
+  const snap = getAdminSnapshot();
+  const hiddenSet = new Set(snap.hiddenUrls.map((u) => canonicalUrl(u)));
+  const filterHidden = (list: MediaItem[]) =>
+    list.filter((i) => !hiddenSet.has(canonicalUrl(i.url)));
+
+  const customItems = snap.customMedia.map(customEntryToMediaItem);
+  const customFeatured = customItems.filter((c) => c.pickReason === 'daily');
+  const customMovies = customItems.filter((c) => c.type === 'movie');
+  const customSeries = customItems.filter((c) => c.type === 'series');
+  const customEpisodes = customItems.filter((c) => c.type === 'episode');
+
+  const curated = filterHidden(snap.curatedOverrides);
+  const curatedUrls = new Set(curated.map((c) => canonicalUrl(c.url)));
+
+  const mergedFeatured = [
+    ...curated,
+    ...customFeatured.filter((c) => !curatedUrls.has(canonicalUrl(c.url))),
+    ...filterHidden(rawCatalog.featured).filter((c) => !curatedUrls.has(canonicalUrl(c.url))),
+  ].slice(0, 12);
+
+  return {
+    featured: mergedFeatured,
+    latestEpisodes: [...customEpisodes, ...filterHidden(rawCatalog.latestEpisodes)],
+    movies: [...customMovies, ...filterHidden(rawCatalog.movies)],
+    allSeries: [...customSeries, ...filterHidden(rawCatalog.allSeries)],
+    completedSeries: filterHidden(rawCatalog.completedSeries),
+    fetchedAt: rawCatalog.fetchedAt,
+    dailyDate: rawCatalog.dailyDate,
+  };
+}
+
 async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
   const cacheKey = 'home_catalog_v1';
   const todayKey = getDailyDateKey();
   const {fresh, stale} = getCached<HomeCatalog>(cacheKey);
-  if (fresh && fresh.dailyDate === todayKey && !bypassCache) return fresh;
+  if (fresh && fresh.dailyDate === todayKey && !bypassCache) {
+    return applyAdminCatalogOverlays(fresh);
+  }
 
-  return coalesce(cacheKey, async () => {
+  const baseCatalog = await coalesce(cacheKey, async () => {
     const results = await Promise.allSettled([
       fetchTextWithRetry(`${BASE_URL}/`),
       fetchTextWithRetry(`${BASE_URL}/category/yeni-filmler/`),
@@ -820,9 +958,38 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
     setCached(cacheKey, catalog, 3 * 60 * 1000, 24 * 60 * 60 * 1000);
     return catalog;
   });
+
+  return applyAdminCatalogOverlays(baseCatalog);
 }
 
 async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
+  if (isCustomEilinUrl(url)) {
+    const id = url.replace('eilin://custom/', '').split('/')[0];
+    const entry = getAdminSnapshot().customMedia.find((c) => c.id === id);
+    if (!entry) throw new Error('العمل غير موجود');
+    const episodes: MediaItem[] = entry.episodes.map((ep) => {
+      const epUrl = customEpisodeUrl(entry.id, ep.id);
+      return {
+        id: Buffer.from(epUrl).toString('base64url'),
+        title: `${entry.title} — ${ep.title}`,
+        url: epUrl,
+        poster: ep.poster || entry.poster,
+        type: 'episode',
+        episodeNumber: ep.episodeNumber,
+        badge: entry.badge,
+        isCustom: true,
+      };
+    });
+    return {
+      title: entry.title,
+      url: customEntryUrl(entry.id),
+      cover: entry.poster,
+      story: entry.story,
+      cast: entry.cast,
+      episodes,
+    };
+  }
+
   const cacheKey = `series:${url}`;
   const {fresh, stale} = getCached<SeriesDetail>(cacheKey);
   if (fresh) return fresh;
@@ -865,6 +1032,55 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
 }
 
 async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchDetail> {
+  if (isCustomEilinUrl(url)) {
+    const parts = url.replace('eilin://custom/', '').split('/ep/');
+    const entryId = parts[0];
+    const epId = parts[1];
+    const entry = getAdminSnapshot().customMedia.find((c) => c.id === entryId);
+    if (!entry) throw new Error('العمل غير موجود');
+
+    const episodes: MediaItem[] = entry.episodes.map((ep) => {
+      const epUrl = customEpisodeUrl(entry.id, ep.id);
+      return {
+        id: Buffer.from(epUrl).toString('base64url'),
+        title: `${entry.title} — ${ep.title}`,
+        url: epUrl,
+        poster: ep.poster || entry.poster,
+        type: 'episode',
+        episodeNumber: ep.episodeNumber,
+        badge: entry.badge,
+        isCustom: true,
+      };
+    });
+
+    const targetEp = epId ? entry.episodes.find((e) => e.id === epId) : undefined;
+    const rawServers = targetEp ? targetEp.servers : entry.servers;
+    const servers: WatchServer[] = rawServers.map((s, idx) => ({
+      name: s.name,
+      label: s.label,
+      id: s.url,
+      priority: idx + 1,
+      kind: s.mode === 'hls' ? 'hls-capable' : s.mode === 'mp4' ? 'mp4-capable' : 'embed',
+    }));
+
+    const epIdx = epId ? entry.episodes.findIndex((e) => e.id === epId) : -1;
+    return {
+      title: targetEp ? `${entry.title} — ${targetEp.title}` : entry.title,
+      url,
+      type: entry.type === 'movie' ? 'movie' : 'episode',
+      poster: targetEp?.poster || entry.poster,
+      story: entry.story,
+      cast: entry.cast,
+      seriesTitle: entry.type === 'series' ? entry.title : undefined,
+      seriesUrl: entry.type === 'series' ? customEntryUrl(entry.id) : undefined,
+      episodeNumber: targetEp?.episodeNumber,
+      servers,
+      episodes,
+      prevEpisode: epIdx > 0 ? episodes[epIdx - 1] : null,
+      nextEpisode: epIdx >= 0 && epIdx < episodes.length - 1 ? episodes[epIdx + 1] : null,
+    };
+  }
+
   const cacheKey = `watch:${url}`;
   const {fresh, stale} = getCached<WatchDetail>(cacheKey);
   if (fresh && !bypassCache) return fresh;
@@ -1002,6 +1218,23 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
   });
 }
 
+function applyCatalogOverlays(items: MediaItem[], category?: CatalogCategory): MediaItem[] {
+  const snap = getAdminSnapshot();
+  const hiddenSet = new Set(snap.hiddenUrls.map((u) => canonicalUrl(u)));
+  const visibleUpstream = items.filter((i) => !hiddenSet.has(canonicalUrl(i.url)));
+  if (!category) return visibleUpstream;
+
+  const customList = snap.customMedia
+    .filter((c) => {
+      if (category === 'movies') return c.type === 'movie';
+      if (category === 'series') return c.type === 'series';
+      if (category === 'latest') return c.type === 'episode';
+      return false;
+    })
+    .map(customEntryToMediaItem);
+  return [...customList, ...visibleUpstream];
+}
+
 async function loadCatalogPage(category: CatalogCategory, page: number): Promise<MediaItem[]> {
   let pathSegment = '/recently-added/';
   if (category === 'series') pathSegment = '/find/';
@@ -1011,15 +1244,15 @@ async function loadCatalogPage(category: CatalogCategory, page: number): Promise
   const targetUrl = page > 1 ? `${BASE_URL}${pathSegment}page/${page}/` : `${BASE_URL}${pathSegment}`;
   const cacheKey = `catalog:${category}:${page}`;
   const {fresh, stale} = getCached<MediaItem[]>(cacheKey);
-  if (fresh) return fresh;
+  if (fresh) return applyCatalogOverlays(fresh, page === 1 ? category : undefined);
 
   try {
     const html = await fetchTextWithRetry(targetUrl);
     const items = parseArticles(html);
     setCached(cacheKey, items, 4 * 60 * 1000);
-    return items;
+    return applyCatalogOverlays(items, page === 1 ? category : undefined);
   } catch (err) {
-    if (stale) return stale;
+    if (stale) return applyCatalogOverlays(stale, page === 1 ? category : undefined);
     throw err;
   }
 }
@@ -1027,15 +1260,27 @@ async function loadCatalogPage(category: CatalogCategory, page: number): Promise
 async function searchCatalog(query: string): Promise<MediaItem[]> {
   const q = query.trim();
   if (!q) return [];
+  const snap = getAdminSnapshot();
+  const hiddenSet = new Set(snap.hiddenUrls.map((u) => canonicalUrl(u)));
+  const customMatches = snap.customMedia
+    .filter(
+      (c) =>
+        c.title.toLowerCase().includes(q.toLowerCase()) ||
+        c.story.toLowerCase().includes(q.toLowerCase()),
+    )
+    .map(customEntryToMediaItem);
+
   const cacheKey = `search:${q.toLowerCase()}`;
   const {fresh} = getCached<MediaItem[]>(cacheKey);
-  if (fresh) return fresh;
+  if (fresh) {
+    return [...customMatches, ...fresh.filter((i) => !hiddenSet.has(canonicalUrl(i.url)))];
+  }
 
   try {
     const html = await fetchTextWithRetry(`${BASE_URL}/?s=${encodeURIComponent(q)}`);
     const items = parseArticles(html);
     setCached(cacheKey, items, 4 * 60 * 1000);
-    return items;
+    return [...customMatches, ...items.filter((i) => !hiddenSet.has(canonicalUrl(i.url)))];
   } catch {
     const home = getCached<HomeCatalog>('home_catalog_v1').stale;
     if (home) {
@@ -1047,50 +1292,84 @@ async function searchCatalog(query: string): Promise<MediaItem[]> {
       ];
       const unique = new Map<string, MediaItem>();
       for (const item of all) {
-        if (item.title.toLowerCase().includes(q.toLowerCase())) {
+        if (!hiddenSet.has(canonicalUrl(item.url)) && item.title.toLowerCase().includes(q.toLowerCase())) {
           unique.set(item.url, item);
         }
       }
-      return [...unique.values()];
+      return [...customMatches, ...unique.values()];
     }
-    return [];
+    return customMatches;
   }
 }
 
 async function resolveUnifiedStreams(url: string, bypassCache = false): Promise<ResolvedStream[]> {
-  const cacheKey = `unified:${canonicalUrl(url)}`;
+  if (isCustomEilinUrl(url)) {
+    const parts = url.replace('eilin://custom/', '').split('/ep/');
+    const entryId = parts[0];
+    const epId = parts[1];
+    const entry = getAdminSnapshot().customMedia.find((c) => c.id === entryId);
+    if (!entry) return [];
+    const targetEp = epId ? entry.episodes.find((e) => e.id === epId) : undefined;
+    const rawServers = targetEp ? targetEp.servers : entry.servers;
+    return rawServers.map((s) => ({
+      name: s.name,
+      label: s.label,
+      mode: s.mode,
+      url:
+        s.mode === 'mp4'
+          ? `/api/proxy-mp4?url=${encodeURIComponent(s.url)}`
+          : s.url,
+      proxyUrl:
+        s.mode === 'hls'
+          ? `/api/hls-proxy?url=${encodeURIComponent(s.url)}`
+          : undefined,
+      embedUrl: s.mode === 'iframe' ? s.url : undefined,
+      quality: s.quality || 'Full HD',
+      isAdFree: true,
+    }));
+  }
+
+  const settings = getSiteSettings();
+  const disabledSet = new Set(settings.disabledServers.map((s) => s.toLowerCase()));
+  const orderMap = new Map(settings.serverOrder.map((s, idx) => [s.toLowerCase(), idx]));
+
+  const cacheKey = `unified:v2:${canonicalUrl(url)}`;
   if (!bypassCache) {
     const {fresh} = getCached<ResolvedStream[]>(cacheKey);
-    if (fresh && fresh.length > 0) return fresh;
+    if (fresh && fresh.length > 0) {
+      return fresh.filter((s) => !disabledSet.has(s.name.trim().toLowerCase()));
+    }
   }
 
   return coalesce(cacheKey, async () => {
     const detail = await loadWatchDetail(url, bypassCache);
-    const directServers = detail.servers.filter((s) => s.kind !== 'embed');
-    const embedServers = detail.servers.filter((s) => s.kind === 'embed');
+    const orderedServers = [...detail.servers]
+      .filter((s) => !disabledSet.has(s.name.trim().toLowerCase()))
+      .sort((a, b) => {
+        const oa = orderMap.get(a.name.trim().toLowerCase()) ?? 99 + a.priority;
+        const ob = orderMap.get(b.name.trim().toLowerCase()) ?? 99 + b.priority;
+        return oa - ob;
+      });
 
-    const directResults = await Promise.allSettled(
-      directServers.slice(0, 6).map((srv) => resolveWatchServer(srv.name, srv.id, bypassCache)),
+    // Probe ALL available streaming servers from the original site in parallel
+    const settled = await Promise.allSettled(
+      orderedServers.map((srv) => resolveWatchServer(srv.name, srv.id, bypassCache)),
     );
 
-    const working: ResolvedStream[] = [];
-    for (const r of directResults) {
-      if (r.status === 'fulfilled' && r.value.mode !== 'unavailable') {
-        working.push(r.value);
-      }
-    }
+    const directStreams: ResolvedStream[] = [];
+    const embedStreams: ResolvedStream[] = [];
 
-    if (embedServers.length > 0) {
-      const embedResults = await Promise.allSettled(
-        embedServers.slice(0, 3).map((srv) => resolveWatchServer(srv.name, srv.id, bypassCache)),
-      );
-      for (const r of embedResults) {
-        if (r.status === 'fulfilled' && r.value.mode !== 'unavailable') {
-          working.push(r.value);
+    for (const r of settled) {
+      if (r.status === 'fulfilled' && r.value.mode !== 'unavailable') {
+        if (r.value.mode === 'hls' || r.value.mode === 'mp4') {
+          directStreams.push(r.value);
+        } else {
+          embedStreams.push(r.value);
         }
       }
     }
 
+    const working = [...directStreams, ...embedStreams];
     if (working.length > 0) {
       setCached(cacheKey, working, 90 * 1000);
     }
@@ -1104,22 +1383,252 @@ async function createServer() {
   app.set('trust proxy', 1);
   app.use(express.json());
 
-  // External Mobile & TV App Content API v1
-  app.use(
-    '/api/v1',
-    createApiV1Router({
-      isAllowedQesehUrl,
-      loadHomeCatalog,
-      loadCatalogPage,
-      searchCatalog,
-      loadSeriesDetail,
-      loadWatchDetail,
-      resolveUnifiedStreams,
-    }),
-  );
+  // External Mobile & TV App Content API (v2 latest + v1 compatible alias)
+  const contentApiRouter = createApiV1Router({
+    isAllowedQesehUrl,
+    loadHomeCatalog,
+    loadCatalogPage,
+    searchCatalog,
+    loadSeriesDetail,
+    loadWatchDetail,
+    resolveUnifiedStreams,
+    getSiteSettings,
+    getPlatformRevision,
+    subscribePlatformUpdates,
+  });
+  app.use('/api/v2', contentApiRouter);
+  app.use('/api/v1', contentApiRouter);
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true});
+  });
+
+  // Public site & player runtime configuration controlled from /eileen admin dashboard
+  app.get('/api/site-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({ok: true, settings: getSiteSettings()});
+  });
+
+  // Safe SSRF-validated image proxy for external apps or hotlink-restricted posters
+  app.get('/api/image-proxy', async (req, res) => {
+    const targetUrl = String(req.query.url || '').trim();
+    if (!isSafeExternalMediaUrl(targetUrl)) {
+      return res.status(400).send('Invalid image URL');
+    }
+    try {
+      const upstream = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Referer': `${new URL(targetUrl).origin}/`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!upstream.ok) return res.status(upstream.status).send('Image unavailable');
+      const ct = upstream.headers.get('content-type') || 'image/jpeg';
+      if (!ct.startsWith('image/')) return res.status(415).send('Unsupported content type');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.send(buf);
+    } catch {
+      res.status(502).send('Image proxy error');
+    }
+  });
+
+  // Hidden Admin Console API (/eileen)
+  app.get('/api/admin/session', (req, res) => {
+    const session = getAuthenticatedAdmin(req);
+    res.json({
+      ok: true,
+      authenticated: Boolean(session),
+      needsSetup: isAdminSetupNeeded(),
+      username: session?.username || null,
+    });
+  });
+
+  app.post('/api/admin/setup', (req, res) => {
+    const username = String(req.body?.username || '');
+    const password = String(req.body?.password || '');
+    const result = setupInitialAdmin(username, password);
+    if (!result.ok) {
+      return res.status(400).json({ok: false, error: result.error});
+    }
+    const token = createSessionToken(username.trim());
+    setAdminSessionCookie(res, token, req);
+    res.json({ok: true, username: username.trim()});
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    if (isAdminSetupNeeded()) {
+      return res.status(409).json({
+        ok: false,
+        needsSetup: true,
+        error: 'يرجى إتمام إعداد حساب الإدارة أولاً',
+      });
+    }
+    const username = String(req.body?.username || '');
+    const password = String(req.body?.password || '');
+    if (!verifyAdminCredentials(username, password)) {
+      return res.status(401).json({ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة'});
+    }
+    const token = createSessionToken(username.trim());
+    setAdminSessionCookie(res, token, req);
+    res.json({ok: true, username: username.trim()});
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    clearAdminSessionCookie(res, req);
+    res.json({ok: true});
+  });
+
+  app.post('/api/admin/change-password', requireAdminAuth, (req, res) => {
+    const adminSession = (req as express.Request & {adminSession?: {username: string}}).adminSession!;
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newUsername = String(req.body?.newUsername || adminSession.username);
+    const newPassword = String(req.body?.newPassword || '');
+    const result = updateAdminCredentials(
+      currentPassword,
+      newUsername,
+      newPassword,
+      adminSession.username,
+    );
+    if (!result.ok) {
+      return res.status(400).json({ok: false, error: result.error});
+    }
+    const token = createSessionToken(newUsername.trim());
+    setAdminSessionCookie(res, token, req);
+    res.json({ok: true, username: newUsername.trim()});
+  });
+
+  app.get('/api/admin/dashboard', requireAdminAuth, async (_req, res) => {
+    try {
+      const snapshot = getAdminSnapshot();
+      let catalogSummary = {
+        featuredCount: 0,
+        latestCount: 0,
+        moviesCount: 0,
+        seriesCount: 0,
+        completedCount: 0,
+        fetchedAt: Date.now(),
+        dailyDate: '',
+      };
+      try {
+        const home = await loadHomeCatalog(false);
+        catalogSummary = {
+          featuredCount: home.featured.length,
+          latestCount: home.latestEpisodes.length,
+          moviesCount: home.movies.length,
+          seriesCount: home.allSeries.length,
+          completedCount: home.completedSeries.length,
+          fetchedAt: home.fetchedAt,
+          dailyDate: home.dailyDate || '',
+        };
+      } catch {
+        // Keep zero summary if upstream unreachable
+      }
+
+      res.json({
+        ok: true,
+        snapshot,
+        catalogSummary,
+        system: {
+          apiKeyProtected: Boolean((process.env.EILIN_API_KEY || '').trim()),
+          cacheEntries: memoryCache.size,
+          upstreamSource: BASE_URL,
+          nodeVersion: process.version,
+        },
+      });
+    } catch {
+      res.status(500).json({ok: false, error: 'تعذر تحميل لوحة التحكم'});
+    }
+  });
+
+  app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
+    const next = updateSiteSettings(req.body || {});
+    res.json({ok: true, settings: next});
+  });
+
+  app.post('/api/admin/curated', requireAdminAuth, (req, res) => {
+    try {
+      const curatedOverrides = addOrUpdateCuratedItem(req.body);
+      res.json({ok: true, curatedOverrides});
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر حفظ العنصر',
+      });
+    }
+  });
+
+  app.delete('/api/admin/curated', requireAdminAuth, (req, res) => {
+    const url = String(req.body?.url || req.query.url || '');
+    const curatedOverrides = removeCuratedItem(url);
+    res.json({ok: true, curatedOverrides});
+  });
+
+  app.put('/api/admin/curated/reorder', requireAdminAuth, (req, res) => {
+    const urls = Array.isArray(req.body?.urls) ? req.body.urls.map(String) : [];
+    const curatedOverrides = reorderCuratedItems(urls);
+    res.json({ok: true, curatedOverrides});
+  });
+
+  app.post('/api/admin/hidden', requireAdminAuth, (req, res) => {
+    const url = String(req.body?.url || '');
+    const hidden = Boolean(req.body?.hidden);
+    const hiddenUrls = toggleHiddenUrl(url, hidden);
+    res.json({ok: true, hiddenUrls});
+  });
+
+  app.post('/api/admin/custom-media', requireAdminAuth, (req, res) => {
+    const entry = upsertCustomMedia(req.body || {});
+    res.json({ok: true, entry, customMedia: getAdminSnapshot().customMedia});
+  });
+
+  app.delete('/api/admin/custom-media/:id', requireAdminAuth, (req, res) => {
+    const customMedia = deleteCustomMedia(String(req.params.id || ''));
+    res.json({ok: true, customMedia});
+  });
+
+  app.post('/api/admin/sync', requireAdminAuth, async (_req, res) => {
+    try {
+      memoryCache.clear();
+      const catalog = await loadHomeCatalog(true);
+      const update = bumpPlatformRevision('sync');
+      res.json({
+        ok: true,
+        revision: update.revision,
+        counts: {
+          featured: catalog.featured.length,
+          latestEpisodes: catalog.latestEpisodes.length,
+          movies: catalog.movies.length,
+          allSeries: catalog.allSeries.length,
+          completedSeries: catalog.completedSeries.length,
+        },
+        fetchedAt: catalog.fetchedAt,
+      });
+    } catch {
+      res.status(502).json({ok: false, error: 'فشل تحديث الكتالوج من المصدر'});
+    }
+  });
+
+  app.post('/api/admin/probe-servers', requireAdminAuth, async (req, res) => {
+    const url = String(req.body?.url || '').trim();
+    if (!isAllowedQesehUrl(url)) {
+      return res.status(400).json({ok: false, error: 'رابط الحلقة أو الفيلم غير صالح'});
+    }
+    try {
+      const detail = await loadWatchDetail(url, true);
+      const streams = await resolveUnifiedStreams(url, true);
+      res.json({
+        ok: true,
+        title: detail.title,
+        rawServers: detail.servers,
+        resolvedStreams: streams,
+      });
+    } catch {
+      res.status(502).json({ok: false, error: 'تعذر فحص السيرفرات لهذا الرابط'});
+    }
   });
 
   app.get('/api/home', async (req, res) => {
@@ -1395,9 +1904,23 @@ async function createServer() {
     console.log(`Eilin streaming server running on http://0.0.0.0:${port}`);
 
     // Silent background auto-sync: keeps homepage, latest episodes, movies & series warm and up-to-date
+    let lastCatalogDigest = '';
     const syncCatalogInBackground = async () => {
       try {
         const catalog = await loadHomeCatalog(true);
+        const digest = [
+          catalog.latestEpisodes[0]?.id || '',
+          catalog.movies[0]?.id || '',
+          catalog.allSeries[0]?.id || '',
+          catalog.latestEpisodes.length,
+          catalog.movies.length,
+          catalog.allSeries.length,
+        ].join('|');
+        if (lastCatalogDigest && digest !== lastCatalogDigest) {
+          bumpPlatformRevision('catalog');
+        }
+        lastCatalogDigest = digest;
+
         if (catalog.latestEpisodes.length > 0) {
           setCached('catalog:latest:1', catalog.latestEpisodes, 4 * 60 * 1000);
         }

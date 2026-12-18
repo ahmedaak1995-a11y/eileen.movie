@@ -5,8 +5,11 @@ import type {
   MediaItem,
   ResolvedStream,
   SeriesDetail,
+  SiteSettings,
   WatchDetail,
 } from '../src/types.ts';
+import {renderSdkTemplate, type SdkTemplateId} from './sdkTemplates.ts';
+import type {PlatformUpdateEvent} from './adminStore.ts';
 
 export type CatalogCategory = 'latest' | 'series' | 'movies' | 'archive';
 
@@ -18,8 +21,12 @@ export interface ApiV1Deps {
   loadSeriesDetail: (url: string) => Promise<SeriesDetail>;
   loadWatchDetail: (url: string, bypassCache?: boolean) => Promise<WatchDetail>;
   resolveUnifiedStreams: (url: string, bypassCache?: boolean) => Promise<ResolvedStream[]>;
+  getSiteSettings: () => SiteSettings;
+  getPlatformRevision: () => number;
+  subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
 }
 
+const API_VERSION = '2.0.0';
 const VALID_CATEGORIES = new Set<CatalogCategory>(['latest', 'series', 'movies', 'archive']);
 
 const CATEGORY_INFO: Record<
@@ -70,6 +77,10 @@ function sanitizeOrigin(req: Request): string {
   return `${safeProto}://${safeHost}`;
 }
 
+function getApiPrefix(req: Request): '/api/v2' | '/api/v1' {
+  return req.baseUrl === '/api/v1' ? '/api/v1' : '/api/v2';
+}
+
 function sha256Digest(value: string): Buffer {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
 }
@@ -78,12 +89,27 @@ function safeEqualSecret(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(sha256Digest(provided), sha256Digest(expected));
 }
 
+async function withRetry<T>(fn: () => Promise<T>, retries = 1): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (i < retries) {
+        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 interface RateBucket {
   count: number;
   resetAt: number;
 }
 
-const RATE_LIMIT_MAX = 120;
+const RATE_LIMIT_MAX = 180;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const rateBuckets = new Map<string, RateBucket>();
 
@@ -119,6 +145,7 @@ function rateLimitMiddleware(req: Request, res: Response, next: NextFunction) {
       error: {
         code: 'RATE_LIMITED',
         message: 'تم تجاوز الحد المسموح للطلبات، يرجى المحاولة بعد قليل.',
+        retryable: true,
       },
     });
   }
@@ -136,27 +163,45 @@ function makeAbsUrl(origin: string, maybeRelative?: string): string | null {
   return `${origin}/${maybeRelative}`;
 }
 
-function formatMediaItem(item: MediaItem, origin: string) {
+function buildImageProxyUrl(origin: string, absUrl: string | null): string | null {
+  if (!absUrl) return null;
+  if ((absUrl.startsWith('http://') || absUrl.startsWith('https://')) && !absUrl.startsWith(origin)) {
+    return `${origin}/api/image-proxy?url=${encodeURIComponent(absUrl)}`;
+  }
+  return absUrl;
+}
+
+function formatMediaItem(item: MediaItem, origin: string, apiPrefix: '/api/v2' | '/api/v1') {
   const detailUrl =
     item.type === 'series'
-      ? `${origin}/api/v1/series/${item.id}`
-      : `${origin}/api/v1/watch/${item.id}`;
+      ? `${origin}${apiPrefix}/series/${item.id}`
+      : `${origin}${apiPrefix}/watch/${item.id}`;
   const streamUrl =
-    item.type === 'series' ? null : `${origin}/api/v1/stream/${item.id}`;
+    item.type === 'series' ? null : `${origin}${apiPrefix}/stream/${item.id}`;
+  const embedPlayerUrl =
+    item.type === 'series' ? null : `${origin}/?embed=1&id=${encodeURIComponent(item.id)}`;
+  const absPoster = makeAbsUrl(origin, item.poster);
+  const absWidePoster = makeAbsUrl(origin, item.widePoster) || absPoster;
+  const imageProxyUrl = buildImageProxyUrl(origin, absPoster);
 
   return {
     id: item.id,
     title: item.title,
     type: item.type,
-    poster: item.poster || null,
-    widePoster: item.widePoster || null,
+    poster: absPoster,
+    widePoster: absWidePoster,
+    imageProxyUrl,
     episodeNumber: item.episodeNumber || null,
     badge: item.badge || null,
     pickReason: item.pickReason || null,
+    description: item.description || null,
+    isCustom: Boolean(item.isCustom),
     sourceUrl: item.url,
+    embedPlayerUrl,
     endpoints: {
       detail: detailUrl,
       stream: streamUrl,
+      embedPlayer: embedPlayerUrl,
     },
   };
 }
@@ -164,24 +209,95 @@ function formatMediaItem(item: MediaItem, origin: string) {
 function formatStream(stream: ResolvedStream, origin: string) {
   const absUrl = makeAbsUrl(origin, stream.url);
   const absProxy = makeAbsUrl(origin, stream.proxyUrl);
+  const absEmbed = makeAbsUrl(origin, stream.embedUrl);
   const playbackUrl =
     stream.mode === 'hls'
-      ? (stream.preferProxy && absProxy ? absProxy : absUrl) || absProxy
-      : absUrl;
+      ? (stream.preferProxy && absProxy ? absProxy : absUrl) || absProxy || absEmbed
+      : absUrl || absProxy || absEmbed;
+
+  const isDirectPlayable = stream.mode === 'hls' || stream.mode === 'mp4';
 
   return {
     server: stream.name,
+    label: stream.label || stream.name,
     mode: stream.mode,
-    quality: stream.quality || (stream.mode === 'hls' ? 'Multi-HD HLS' : stream.mode === 'mp4' ? 'HD MP4' : 'Embed'),
+    quality:
+      stream.quality ||
+      (stream.mode === 'hls' ? 'Multi-HD HLS' : stream.mode === 'mp4' ? 'HD MP4' : 'Embed'),
+    isAdFree: stream.isAdFree ?? true,
+    isDirectPlayable,
+    requiresWebView: stream.mode === 'iframe',
     playbackUrl,
     directUrl: stream.mode === 'hls' || stream.mode === 'iframe' ? absUrl : null,
     proxyUrl: absProxy || (stream.mode === 'mp4' ? absUrl : null),
-    embedUrl: stream.embedUrl || null,
+    embedUrl: absEmbed || null,
     preferProxy: Boolean(stream.preferProxy),
+    headers: isDirectPlayable
+      ? {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+          Referer: `${origin}/`,
+        }
+      : null,
   };
 }
 
-function buildOpenApiSpec(origin: string, requiresApiKey: boolean) {
+function buildConfigPayload(
+  origin: string,
+  apiPrefix: '/api/v2' | '/api/v1',
+  settings: SiteSettings,
+  revision: number,
+) {
+  return {
+    apiVersion: API_VERSION,
+    revision,
+    siteName: settings.siteName,
+    tagline: settings.tagline,
+    banner: settings.externalAppBanner,
+    syncIntervalMinutes: settings.syncIntervalMinutes,
+    heroRotateMs: settings.heroRotateMs,
+    intro: {
+      enabled: settings.introEnabled,
+      durationMs: settings.introDurationMs,
+      subtitle: settings.introSubtitle,
+    },
+    player: {
+      autoPlayNextEpisode: settings.autoPlayNextEpisode,
+      showWatermark: settings.showPlayerWatermark,
+      watermarkPosition: settings.watermarkPosition,
+      watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+      serverOrder: settings.serverOrder,
+      embedUrlTemplate: `${origin}/?embed=1&id={id}`,
+    },
+    assets: {
+      logoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+      watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+      icon512Url: `${origin}/assets/eilin-icon-512.png`,
+      icon192Url: `${origin}/assets/eilin-icon-192.png`,
+      faviconUrl: `${origin}/favicon.ico`,
+      splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
+    },
+    theme: {
+      background: '#07080D',
+      surface: '#10121B',
+      accentAmber: '#FB923C',
+      accentRose: '#F43F5E',
+    },
+    sdkFiles: {
+      appConfigJson: `${origin}${apiPrefix}/sdk/eilin-app-config.json?download=1`,
+      typescript: `${origin}${apiPrefix}/sdk/eilin-client.ts?download=1`,
+      flutter: `${origin}${apiPrefix}/sdk/eilin_api_client.dart?download=1`,
+      androidKotlin: `${origin}${apiPrefix}/sdk/EilinApiClient.kt?download=1`,
+      iosSwift: `${origin}${apiPrefix}/sdk/EilinAPIClient.swift?download=1`,
+      guide: `${origin}${apiPrefix}/sdk/integration-guide.md?download=1`,
+    },
+  };
+}
+
+function buildOpenApiSpec(
+  origin: string,
+  apiPrefix: '/api/v2' | '/api/v1',
+  requiresApiKey: boolean,
+) {
   const securityScheme = requiresApiKey
     ? {
         ApiKeyHeader: {
@@ -197,13 +313,30 @@ function buildOpenApiSpec(origin: string, requiresApiKey: boolean) {
     openapi: '3.1.0',
     info: {
       title: 'Eilin Content API (ايلين)',
-      version: '1.0.0',
+      version: API_VERSION,
       description:
-        'واجهة برمجة تطبيقات رسمية متكاملة لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV بمحتوى منصة ايلين للمسلسلات والأفلام التركية.',
+        'أحدث واجهة برمجة تطبيقات رسمية (v2) لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV و iOS بمحتوى منصة ايلين للمسلسلات والأفلام التركية مع استرجاع تلقائي وبث مباشر خالٍ من الإعلانات.',
     },
-    servers: [{url: `${origin}/api/v1`, description: 'Live Eilin API v1 Server'}],
+    servers: [
+      {url: `${origin}/api/v2`, description: 'Latest Eilin API v2 Server (Recommended)'},
+      {url: `${origin}/api/v1`, description: 'Legacy Compatible Eilin API v1 Alias'},
+    ],
     ...(securityScheme ? {components: {securitySchemes: securityScheme}, security: [{ApiKeyHeader: []}]} : {}),
     paths: {
+      '/bootstrap': {
+        get: {
+          summary: 'إقلاع التطبيق في طلب واحد',
+          description: 'يجلب إعدادات المنصة والهوية البصرية + محتوى الصفحة الرئيسية بالكامل في استدعاء واحد.',
+          responses: {'200': {description: 'Combined config & home catalog payload'}},
+        },
+      },
+      '/config': {
+        get: {
+          summary: 'إعدادات وهوية التطبيق',
+          description: 'إرجاع اسم المنصة، الشعار، خلفية السبلاش، وإعدادات التشغيل المحدثة من لوحة التحكم.',
+          responses: {'200': {description: 'App config & branding assets'}},
+        },
+      },
       '/home': {
         get: {
           summary: 'الصفحة الرئيسية الكاملة',
@@ -290,6 +423,7 @@ function buildOpenApiSpec(origin: string, requiresApiKey: boolean) {
         },
       },
     },
+    'x-primary-server': `${origin}${apiPrefix}`,
   };
 }
 
@@ -298,11 +432,13 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
 
   const configuredApiKey = () => (process.env.EILIN_API_KEY || '').trim();
 
-  // CORS handling: open read-only CORS when public; origin-restricted when EILIN_API_KEY is active
+  // CORS & Version headers: open read-only CORS when public; origin-restricted when EILIN_API_KEY is active
   router.use((req, res, next) => {
     const keyRequired = configuredApiKey().length > 0;
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
+
+    res.setHeader('X-API-Version', API_VERSION);
 
     if (!keyRequired) {
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -312,8 +448,9 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     }
 
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range, X-API-Key, Authorization');
-    res.setHeader('Access-Control-Expose-Headers', 'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range, X-API-Key, Authorization, If-None-Match');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.setHeader('Access-Control-Expose-Headers', 'X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag');
 
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -321,7 +458,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return res.status(405).json({
         ok: false,
-        error: {code: 'METHOD_NOT_ALLOWED', message: 'واجهة المحتوى للقراءة فقط (GET).'},
+        error: {code: 'METHOD_NOT_ALLOWED', message: 'واجهة المحتوى للقراءة فقط (GET).', retryable: false},
       });
     }
     next();
@@ -329,56 +466,109 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
 
   router.use(rateLimitMiddleware);
 
-  // Public health check
-  router.get('/health', (_req, res) => {
+  // Public health / ping checks
+  function handleHealth(_req: Request, res: Response) {
+    res.setHeader('Cache-Control', 'no-cache');
     res.json({
       ok: true,
       data: {
         service: 'eilin-content-api',
-        version: '1.0',
+        version: API_VERSION,
         status: 'healthy',
+        revision: deps.getPlatformRevision(),
+        uptimeSeconds: Math.floor(process.uptime()),
         authRequired: configuredApiKey().length > 0,
+        timestamp: Date.now(),
       },
-      meta: {timestamp: Date.now()},
+      meta: {apiVersion: API_VERSION, timestamp: Date.now()},
     });
-  });
+  }
 
-  // Public API manifest & OpenAPI 3.1 schema
+  router.get('/health', handleHealth);
+  router.get('/ping', handleHealth);
+
+  // API Manifest & Endpoints Discovery
   router.get('/', (req, res) => {
     const origin = sanitizeOrigin(req);
+    const apiPrefix = getApiPrefix(req);
     const requiresApiKey = configuredApiKey().length > 0;
     res.json({
       ok: true,
       data: {
         name: 'Eilin Content API',
-        version: '1.0.0',
-        baseUrl: `${origin}/api/v1`,
+        version: API_VERSION,
+        revision: deps.getPlatformRevision(),
+        baseUrl: `${origin}${apiPrefix}`,
+        recommendedBaseUrl: `${origin}/api/v2`,
         authRequired: requiresApiKey,
         authHeader: requiresApiKey ? 'X-API-Key' : null,
-        openapiUrl: `${origin}/api/v1/openapi.json`,
+        openapiUrl: `${origin}${apiPrefix}/openapi.json`,
         endpoints: {
-          home: `${origin}/api/v1/home`,
-          featured: `${origin}/api/v1/featured`,
-          categories: `${origin}/api/v1/categories`,
-          catalog: `${origin}/api/v1/catalog/{category}?page=1`,
-          episodes: `${origin}/api/v1/episodes?page=1`,
-          seriesList: `${origin}/api/v1/series?page=1`,
-          moviesList: `${origin}/api/v1/movies?page=1`,
-          archiveList: `${origin}/api/v1/archive?page=1`,
-          seriesDetail: `${origin}/api/v1/series/{id}`,
-          watchDetail: `${origin}/api/v1/watch/{id}?includeStreams=1`,
-          stream: `${origin}/api/v1/stream/{id}`,
-          search: `${origin}/api/v1/search?q={query}`,
-          sync: `${origin}/api/v1/sync`,
+          health: `${origin}${apiPrefix}/health`,
+          bootstrap: `${origin}${apiPrefix}/bootstrap`,
+          config: `${origin}${apiPrefix}/config`,
+          library: `${origin}${apiPrefix}/library`,
+          updates: `${origin}${apiPrefix}/updates`,
+          home: `${origin}${apiPrefix}/home`,
+          featured: `${origin}${apiPrefix}/featured`,
+          categories: `${origin}${apiPrefix}/categories`,
+          catalog: `${origin}${apiPrefix}/catalog/{category}?page=1`,
+          episodes: `${origin}${apiPrefix}/episodes?page=1`,
+          seriesList: `${origin}${apiPrefix}/series?page=1`,
+          moviesList: `${origin}${apiPrefix}/movies?page=1`,
+          archiveList: `${origin}${apiPrefix}/archive?page=1`,
+          seriesDetail: `${origin}${apiPrefix}/series/{id}`,
+          watchDetail: `${origin}${apiPrefix}/watch/{id}?includeStreams=1`,
+          stream: `${origin}${apiPrefix}/stream/{id}`,
+          embedPlayer: `${origin}/?embed=1&id={id}`,
+          search: `${origin}${apiPrefix}/search?q={query}`,
+          sync: `${origin}${apiPrefix}/sync`,
+        },
+        sdkFiles: {
+          appConfigJson: `${origin}${apiPrefix}/sdk/eilin-app-config.json`,
+          typescript: `${origin}${apiPrefix}/sdk/eilin-client.ts`,
+          flutter: `${origin}${apiPrefix}/sdk/eilin_api_client.dart`,
+          androidKotlin: `${origin}${apiPrefix}/sdk/EilinApiClient.kt`,
+          iosSwift: `${origin}${apiPrefix}/sdk/EilinAPIClient.swift`,
+          guide: `${origin}${apiPrefix}/sdk/integration-guide.md`,
         },
       },
-      meta: {timestamp: Date.now()},
+      meta: {apiVersion: API_VERSION, timestamp: Date.now()},
     });
   });
 
   router.get('/openapi.json', (req, res) => {
     const origin = sanitizeOrigin(req);
-    res.json(buildOpenApiSpec(origin, configuredApiKey().length > 0));
+    const apiPrefix = getApiPrefix(req);
+    res.json(buildOpenApiSpec(origin, apiPrefix, configuredApiKey().length > 0));
+  });
+
+  // Downloadable App Integration SDK files & Guide
+  const VALID_SDK_FILES = new Set<SdkTemplateId>([
+    'eilin-app-config.json',
+    'eilin-client.ts',
+    'eilin_api_client.dart',
+    'EilinApiClient.kt',
+    'EilinAPIClient.swift',
+    'integration-guide.md',
+  ]);
+
+  router.get('/sdk/:file', (req, res) => {
+    const file = String(req.params.file || '').trim() as SdkTemplateId;
+    if (!VALID_SDK_FILES.has(file)) {
+      return res.status(404).json({
+        ok: false,
+        error: {code: 'NOT_FOUND', message: 'ملف الربط غير موجود', retryable: false},
+      });
+    }
+    const origin = sanitizeOrigin(req);
+    const apiPrefix = getApiPrefix(req);
+    const rendered = renderSdkTemplate(file, origin, configuredApiKey().length > 0, apiPrefix);
+    res.setHeader('Content-Type', rendered.contentType);
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', `attachment; filename="${rendered.filename}"`);
+    }
+    res.send(rendered.content);
   });
 
   // Optional API Key guard when EILIN_API_KEY env var is configured
@@ -398,6 +588,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         error: {
           code: 'UNAUTHORIZED',
           message: 'مفتاح API غير صالح أو مفقود. أرسله عبر X-API-Key.',
+          retryable: false,
         },
       });
     }
@@ -419,25 +610,162 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     }
   }
 
+  // 0. App Branding, Config & Asset Directory
+  router.get('/config', (req, res) => {
+    const origin = sanitizeOrigin(req);
+    const apiPrefix = getApiPrefix(req);
+    const settings = deps.getSiteSettings();
+    const revision = deps.getPlatformRevision();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      ok: true,
+      data: buildConfigPayload(origin, apiPrefix, settings, revision),
+      meta: {apiVersion: API_VERSION, revision, timestamp: Date.now()},
+    });
+  });
+
+  // 0.5 Combined One-Shot App Startup Bootstrap (Config + Home in 1 Request)
+  router.get('/bootstrap', async (req, res) => {
+    try {
+      const origin = sanitizeOrigin(req);
+      const apiPrefix = getApiPrefix(req);
+      const refresh = req.query.refresh === '1';
+      const revision = deps.getPlatformRevision();
+      const [settings, catalog] = await Promise.all([
+        Promise.resolve(deps.getSiteSettings()),
+        withRetry(() => deps.loadHomeCatalog(refresh)),
+      ]);
+      res.setHeader('Cache-Control', 'public, max-age=45');
+      res.json({
+        ok: true,
+        data: {
+          revision,
+          config: buildConfigPayload(origin, apiPrefix, settings, revision),
+          home: {
+            dailyDate: catalog.dailyDate || null,
+            featured: catalog.featured.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          },
+        },
+        meta: {
+          apiVersion: API_VERSION,
+          revision,
+          fetchedAt: catalog.fetchedAt,
+          timestamp: Date.now(),
+        },
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تهيئة بيانات التطبيق حالياً', retryable: true},
+      });
+    }
+  });
+
+  // 0.7 Full App Library & Live SSE Auto-Update Stream
+  router.get('/library', async (req, res) => {
+    try {
+      const origin = sanitizeOrigin(req);
+      const apiPrefix = getApiPrefix(req);
+      const refresh = req.query.refresh === '1';
+      const revision = deps.getPlatformRevision();
+      const [settings, catalog, page2Series, page2Movies] = await Promise.all([
+        Promise.resolve(deps.getSiteSettings()),
+        withRetry(() => deps.loadHomeCatalog(refresh)),
+        withRetry(() => deps.loadCatalogPage('series', 2)).catch(() => [] as MediaItem[]),
+        withRetry(() => deps.loadCatalogPage('movies', 2)).catch(() => [] as MediaItem[]),
+      ]);
+
+      const mergeUnique = (base: MediaItem[], extra: MediaItem[]) => {
+        const seen = new Set(base.map((i) => i.url));
+        const combined = [...base];
+        for (const item of extra) {
+          if (!seen.has(item.url)) {
+            seen.add(item.url);
+            combined.push(item);
+          }
+        }
+        return combined.map((i) => formatMediaItem(i, origin, apiPrefix));
+      };
+
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.json({
+        ok: true,
+        data: {
+          revision,
+          config: buildConfigPayload(origin, apiPrefix, settings, revision),
+          featured: catalog.featured.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          movies: mergeUnique(catalog.movies, page2Movies),
+          series: mergeUnique(catalog.allSeries, page2Series),
+          completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        },
+        meta: {apiVersion: API_VERSION, revision, fetchedAt: catalog.fetchedAt},
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب المكتبة الكاملة حالياً', retryable: true},
+      });
+    }
+  });
+
+  // Real-Time Server-Sent Events stream notifying connected apps whenever new content/config is published
+  router.get('/updates', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sendEvent = (eventName: string, payload: unknown) => {
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    sendEvent('connected', {
+      ok: true,
+      revision: deps.getPlatformRevision(),
+      timestamp: Date.now(),
+    });
+
+    const unsubscribe = deps.subscribePlatformUpdates((ev) => {
+      sendEvent('update', ev);
+    });
+
+    const heartbeat = setInterval(() => {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      res.end();
+    });
+  });
+
   // 1. Full home catalog
   router.get('/home', async (req, res) => {
     try {
       const origin = sanitizeOrigin(req);
+      const apiPrefix = getApiPrefix(req);
       const refresh = req.query.refresh === '1';
-      const catalog = await deps.loadHomeCatalog(refresh);
+      const catalog = await withRetry(() => deps.loadHomeCatalog(refresh));
       res.setHeader('Cache-Control', 'public, max-age=60');
       res.json({
         ok: true,
         data: {
           dailyDate: catalog.dailyDate || null,
-          featured: catalog.featured.map((i) => formatMediaItem(i, origin)),
-          latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin)),
-          movies: catalog.movies.map((i) => formatMediaItem(i, origin)),
-          allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin)),
-          completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin)),
+          featured: catalog.featured.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
         },
         meta: {
-          version: '1.0',
+          apiVersion: API_VERSION,
           fetchedAt: catalog.fetchedAt,
           counts: {
             featured: catalog.featured.length,
@@ -451,7 +779,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب المحتوى الرئيسي حالياً'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب المحتوى الرئيسي حالياً', retryable: true},
       });
     }
   });
@@ -460,20 +788,21 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   router.get('/featured', async (req, res) => {
     try {
       const origin = sanitizeOrigin(req);
-      const catalog = await deps.loadHomeCatalog(false);
+      const apiPrefix = getApiPrefix(req);
+      const catalog = await withRetry(() => deps.loadHomeCatalog(false));
       res.setHeader('Cache-Control', 'public, max-age=60');
       res.json({
         ok: true,
         data: {
           dailyDate: catalog.dailyDate || null,
-          items: catalog.featured.map((i) => formatMediaItem(i, origin)),
+          items: catalog.featured.map((i) => formatMediaItem(i, origin, apiPrefix)),
         },
-        meta: {count: catalog.featured.length, fetchedAt: catalog.fetchedAt},
+        meta: {apiVersion: API_VERSION, count: catalog.featured.length, fetchedAt: catalog.fetchedAt},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب المختارات اليومية'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب المختارات اليومية', retryable: true},
       });
     }
   });
@@ -482,7 +811,8 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   router.get('/categories', async (req, res) => {
     try {
       const origin = sanitizeOrigin(req);
-      const catalog = await deps.loadHomeCatalog(false);
+      const apiPrefix = getApiPrefix(req);
+      const catalog = await withRetry(() => deps.loadHomeCatalog(false));
       const list = (Object.keys(CATEGORY_INFO) as CatalogCategory[]).map((slug) => {
         const previewItems =
           slug === 'latest'
@@ -492,25 +822,28 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
               : slug === 'movies'
                 ? catalog.movies
                 : catalog.completedSeries;
+        const rawCover = previewItems.find((i) => i.poster)?.poster || '';
+        const coverPoster = makeAbsUrl(origin, rawCover);
         return {
           slug,
           title: CATEGORY_INFO[slug].title,
           description: CATEGORY_INFO[slug].description,
           previewCount: previewItems.length,
-          coverPoster: previewItems.find((i) => i.poster)?.poster || null,
-          endpoint: `${origin}/api/v1/catalog/${slug}?page=1`,
+          coverPoster,
+          coverProxyUrl: buildImageProxyUrl(origin, coverPoster),
+          endpoint: `${origin}${apiPrefix}/catalog/${slug}?page=1`,
         };
       });
       res.setHeader('Cache-Control', 'public, max-age=120');
       res.json({
         ok: true,
         data: list,
-        meta: {count: list.length},
+        meta: {apiVersion: API_VERSION, count: list.length},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب الأقسام'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب الأقسام', retryable: true},
       });
     }
   });
@@ -523,22 +856,25 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         error: {
           code: 'INVALID_CATEGORY',
           message: 'القسم غير صالح. الأقسام المتاحة: latest, series, movies, archive.',
+          retryable: false,
         },
       });
     }
     const page = Math.max(1, Math.min(50, parseInt(String(req.query.page || '1'), 10) || 1));
     try {
       const origin = sanitizeOrigin(req);
-      const items = await deps.loadCatalogPage(rawCategory, page);
+      const apiPrefix = getApiPrefix(req);
+      const items = await withRetry(() => deps.loadCatalogPage(rawCategory, page));
       res.setHeader('Cache-Control', 'public, max-age=120');
       res.json({
         ok: true,
         data: {
           category: rawCategory,
           title: CATEGORY_INFO[rawCategory].title,
-          items: items.map((i) => formatMediaItem(i, origin)),
+          items: items.map((i) => formatMediaItem(i, origin, apiPrefix)),
         },
         meta: {
+          apiVersion: API_VERSION,
           pagination: {
             page,
             count: items.length,
@@ -552,7 +888,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تحميل عناصر القسم المطلوب'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تحميل عناصر القسم المطلوب', retryable: true},
       });
     }
   }
@@ -577,13 +913,15 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     if (!targetUrl) {
       return res.status(400).json({
         ok: false,
-        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف المسلسل أو الرابط غير صالح'},
+        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف المسلسل أو الرابط غير صالح', retryable: false},
       });
     }
     try {
       const origin = sanitizeOrigin(req);
-      const detail = await deps.loadSeriesDetail(targetUrl);
-      const formattedEpisodes = detail.episodes.map((ep) => formatMediaItem(ep, origin));
+      const apiPrefix = getApiPrefix(req);
+      const detail = await withRetry(() => deps.loadSeriesDetail(targetUrl));
+      const formattedEpisodes = detail.episodes.map((ep) => formatMediaItem(ep, origin, apiPrefix));
+      const absCover = makeAbsUrl(origin, detail.cover);
       res.setHeader('Cache-Control', 'public, max-age=120');
       res.json({
         ok: true,
@@ -591,7 +929,8 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           id: Buffer.from(detail.url).toString('base64url'),
           title: detail.title,
           sourceUrl: detail.url,
-          cover: detail.cover || null,
+          cover: absCover,
+          coverProxyUrl: buildImageProxyUrl(origin, absCover),
           story: detail.story || '',
           cast: detail.cast,
           episodesCount: formattedEpisodes.length,
@@ -599,12 +938,12 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           latestEpisode: formattedEpisodes[formattedEpisodes.length - 1] || null,
           episodes: formattedEpisodes,
         },
-        meta: {order: 'ascending', version: '1.0'},
+        meta: {order: 'ascending', apiVersion: API_VERSION},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب تفاصيل المسلسل والحلقات'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب تفاصيل المسلسل والحلقات', retryable: true},
       });
     }
   }
@@ -618,7 +957,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     if (!targetUrl) {
       return res.status(400).json({
         ok: false,
-        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف الحلقة أو الفيلم غير صالح'},
+        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف الحلقة أو الفيلم غير صالح', retryable: false},
       });
     }
     const includeStreams = req.query.includeStreams === '1' || req.query.streams === '1';
@@ -626,10 +965,16 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
 
     try {
       const origin = sanitizeOrigin(req);
-      const detail = await deps.loadWatchDetail(targetUrl, refresh);
+      const apiPrefix = getApiPrefix(req);
+      const detail = await withRetry(() => deps.loadWatchDetail(targetUrl, refresh));
       const resolvedStreams = includeStreams
-        ? (await deps.resolveUnifiedStreams(targetUrl, refresh)).map((s) => formatStream(s, origin))
+        ? (await withRetry(() => deps.resolveUnifiedStreams(targetUrl, refresh))).map((s) =>
+            formatStream(s, origin),
+          )
         : null;
+      const absPoster = makeAbsUrl(origin, detail.poster);
+      const bestDirect = resolvedStreams?.find((s) => s.isDirectPlayable && s.playbackUrl) || null;
+      const embedFallback = resolvedStreams?.find((s) => s.requiresWebView && (s.playbackUrl || s.embedUrl)) || null;
 
       res.setHeader('Cache-Control', includeStreams ? 'private, max-age=45' : 'public, max-age=90');
       res.json({
@@ -639,7 +984,8 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           title: detail.title,
           type: detail.type,
           sourceUrl: detail.url,
-          poster: detail.poster || null,
+          poster: absPoster,
+          posterProxyUrl: buildImageProxyUrl(origin, absPoster),
           story: detail.story || '',
           cast: detail.cast,
           series: detail.seriesUrl
@@ -647,35 +993,45 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
                 id: Buffer.from(detail.seriesUrl).toString('base64url'),
                 title: detail.seriesTitle || null,
                 sourceUrl: detail.seriesUrl,
-                endpoint: `${origin}/api/v1/series/${Buffer.from(detail.seriesUrl).toString('base64url')}`,
+                endpoint: `${origin}${apiPrefix}/series/${Buffer.from(detail.seriesUrl).toString('base64url')}`,
               }
             : null,
           episodeNumber: detail.episodeNumber || null,
-          prevEpisode: detail.prevEpisode ? formatMediaItem(detail.prevEpisode, origin) : null,
-          nextEpisode: detail.nextEpisode ? formatMediaItem(detail.nextEpisode, origin) : null,
-          episodes: detail.episodes.map((ep) => formatMediaItem(ep, origin)),
-          streamEndpoint: `${origin}/api/v1/stream/${Buffer.from(detail.url).toString('base64url')}`,
+          prevEpisode: detail.prevEpisode ? formatMediaItem(detail.prevEpisode, origin, apiPrefix) : null,
+          nextEpisode: detail.nextEpisode ? formatMediaItem(detail.nextEpisode, origin, apiPrefix) : null,
+          episodes: detail.episodes.map((ep) => formatMediaItem(ep, origin, apiPrefix)),
+          streamEndpoint: `${origin}${apiPrefix}/stream/${Buffer.from(detail.url).toString('base64url')}`,
+          embedPlayerUrl: `${origin}/?embed=1&id=${encodeURIComponent(Buffer.from(detail.url).toString('base64url'))}`,
+          playerBrand: {
+            watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+            showWatermark: deps.getSiteSettings().showPlayerWatermark,
+            watermarkPosition: deps.getSiteSettings().watermarkPosition,
+            autoPlayNextEpisode: deps.getSiteSettings().autoPlayNextEpisode,
+          },
           ...(resolvedStreams
             ? {
                 stream: {
-                  primary: resolvedStreams[0] || null,
+                  primary: bestDirect || resolvedStreams[0] || null,
+                  bestDirectStream: bestDirect,
+                  embedFallback,
                   streams: resolvedStreams,
                 },
               }
             : {}),
         },
-        meta: {version: '1.0', includesStreams: includeStreams},
+        meta: {apiVersion: API_VERSION, includesStreams: includeStreams},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب بيانات المشاهدة'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر جلب بيانات المشاهدة', retryable: true},
       });
     }
   }
 
   router.get('/watch', (req, res) => handleWatchDetail(req, res));
   router.get('/watch/:id', (req, res) => handleWatchDetail(req, res, String(req.params.id)));
+  router.get('/episode/:id', (req, res) => handleWatchDetail(req, res, String(req.params.id)));
 
   // 6. Dedicated unified stream resolver for native app players
   async function handleStreamResolve(req: Request, res: Response, pathId?: string) {
@@ -683,16 +1039,18 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     if (!targetUrl) {
       return res.status(400).json({
         ok: false,
-        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف الحلقة أو الفيلم غير صالح'},
+        error: {code: 'INVALID_ID_OR_URL', message: 'معرّف الحلقة أو الفيلم غير صالح', retryable: false},
       });
     }
     const refresh = req.query.refresh === '1';
 
     try {
       const origin = sanitizeOrigin(req);
-      const rawStreams = await deps.resolveUnifiedStreams(targetUrl, refresh);
+      const rawStreams = await withRetry(() => deps.resolveUnifiedStreams(targetUrl, refresh));
       const formatted = rawStreams.map((s) => formatStream(s, origin));
-      const primary = formatted.find((s) => s.mode === 'hls' || s.mode === 'mp4') || formatted[0] || null;
+      const bestDirect = formatted.find((s) => s.isDirectPlayable && s.playbackUrl) || null;
+      const embedFallback = formatted.find((s) => s.requiresWebView && (s.playbackUrl || s.embedUrl)) || null;
+      const primary = bestDirect || formatted[0] || null;
 
       res.setHeader('Cache-Control', 'private, max-age=45');
       res.json({
@@ -700,14 +1058,16 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         data: {
           id: Buffer.from(targetUrl).toString('base64url'),
           primary,
+          bestDirectStream: bestDirect,
+          embedFallback,
           streams: formatted,
         },
-        meta: {count: formatted.length, version: '1.0'},
+        meta: {count: formatted.length, apiVersion: API_VERSION},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'STREAM_UNAVAILABLE', message: 'تعذر استخراج روابط البث حالياً'},
+        error: {code: 'STREAM_UNAVAILABLE', message: 'تعذر استخراج روابط البث حالياً', retryable: true},
       });
     }
   }
@@ -721,25 +1081,26 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     if (!q) {
       return res.status(400).json({
         ok: false,
-        error: {code: 'MISSING_QUERY', message: 'يرجى تمرير كلمة البحث في المعامل q'},
+        error: {code: 'MISSING_QUERY', message: 'يرجى تمرير كلمة البحث في المعامل q', retryable: false},
       });
     }
     try {
       const origin = sanitizeOrigin(req);
-      const items = await deps.searchCatalog(q);
+      const apiPrefix = getApiPrefix(req);
+      const items = await withRetry(() => deps.searchCatalog(q));
       res.setHeader('Cache-Control', 'public, max-age=120');
       res.json({
         ok: true,
         data: {
           query: q,
-          items: items.map((i) => formatMediaItem(i, origin)),
+          items: items.map((i) => formatMediaItem(i, origin, apiPrefix)),
         },
-        meta: {count: items.length},
+        meta: {apiVersion: API_VERSION, count: items.length},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر إتمام البحث حالياً'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر إتمام البحث حالياً', retryable: true},
       });
     }
   });
@@ -748,33 +1109,53 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   router.get('/sync', async (req, res) => {
     try {
       const origin = sanitizeOrigin(req);
-      const catalog = await deps.loadHomeCatalog(false);
+      const apiPrefix = getApiPrefix(req);
+      const revision = deps.getPlatformRevision();
+      const [settings, catalog] = await Promise.all([
+        Promise.resolve(deps.getSiteSettings()),
+        withRetry(() => deps.loadHomeCatalog(false)),
+      ]);
       const payload = {
+        revision,
         dailyDate: catalog.dailyDate || null,
         fetchedAt: catalog.fetchedAt,
-        featured: catalog.featured.map((i) => formatMediaItem(i, origin)),
-        latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin)),
-        movies: catalog.movies.map((i) => formatMediaItem(i, origin)),
-        allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin)),
-        completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin)),
+        config: buildConfigPayload(origin, apiPrefix, settings, revision),
+        featured: catalog.featured.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        latestEpisodes: catalog.latestEpisodes.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
       };
-      const etag = `"eilin-${crypto.createHash('sha1').update(`${catalog.dailyDate}:${catalog.fetchedAt}:${catalog.latestEpisodes[0]?.id || ''}`).digest('hex').slice(0, 16)}"`;
+      const etag = `"eilin-v2-${crypto.createHash('sha1').update(`${revision}:${catalog.dailyDate}:${catalog.fetchedAt}:${catalog.latestEpisodes[0]?.id || ''}`).digest('hex').slice(0, 16)}"`;
       res.setHeader('ETag', etag);
-      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.setHeader('Cache-Control', 'no-cache');
       if (req.get('if-none-match') === etag) {
         return res.status(304).end();
       }
       res.json({
         ok: true,
         data: payload,
-        meta: {version: '1.0', etag},
+        meta: {apiVersion: API_VERSION, revision, etag},
       });
     } catch {
       res.status(502).json({
         ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تنفيذ المزامنة حالياً'},
+        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تنفيذ المزامنة حالياً', retryable: true},
       });
     }
+  });
+
+  // Clean JSON 404 for unknown API paths
+  router.use((_req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: {
+        code: 'ENDPOINT_NOT_FOUND',
+        message: 'نقطة الـ API المطلوبة غير موجودة، راجع المسار الأساسي أو /openapi.json',
+        retryable: false,
+      },
+      meta: {apiVersion: API_VERSION},
+    });
   });
 
   return router;

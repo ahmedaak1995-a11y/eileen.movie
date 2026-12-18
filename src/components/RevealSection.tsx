@@ -4,9 +4,15 @@ interface RevealSectionProps {
   children: ReactNode;
   className?: string;
   immediate?: boolean;
+  delayMs?: number;
 }
 
-export function RevealSection({children, className = '', immediate = false}: RevealSectionProps) {
+export function RevealSection({
+  children,
+  className = '',
+  immediate = false,
+  delayMs = 0,
+}: RevealSectionProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(immediate);
 
@@ -25,7 +31,7 @@ export function RevealSection({children, className = '', immediate = false}: Rev
           }
         }
       },
-      {threshold: 0.08, rootMargin: '0px 0px -40px 0px'},
+      {threshold: 0.06, rootMargin: '0px 0px -30px 0px'},
     );
 
     observer.observe(el);
@@ -35,8 +41,11 @@ export function RevealSection({children, className = '', immediate = false}: Rev
   return (
     <section
       ref={ref}
-      className={`transition-all duration-700 ease-out will-change-transform ${
-        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+      style={delayMs > 0 ? {transitionDelay: `${delayMs}ms`} : undefined}
+      className={`transition-[opacity,transform,filter] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+        visible
+          ? 'opacity-100 translate-y-0 scale-100 blur-0'
+          : 'opacity-0 translate-y-8 scale-[0.985] blur-[2px]'
       } ${className}`}
     >
       {children}

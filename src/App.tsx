@@ -23,6 +23,7 @@ import type {
   HomeCatalog,
   MediaItem,
   SeriesDetail,
+  SiteSettings,
   WatchDetail,
   WatchHistoryItem,
 } from './types.ts';
@@ -31,7 +32,7 @@ import {CinemaPlayer} from './components/CinemaPlayer.tsx';
 import {MediaCard} from './components/MediaCard.tsx';
 import {CarouselRow} from './components/CarouselRow.tsx';
 import {RevealSection} from './components/RevealSection.tsx';
-import {ApiDocsView} from './components/ApiDocsView.tsx';
+import {AdminDashboard} from './components/AdminDashboard.tsx';
 import {useTvSpatialNavigation} from './hooks/useTvSpatialNavigation.ts';
 import {auth, signInWithGoogle, signOutAccount} from './lib/firebase.ts';
 import {
@@ -51,11 +52,59 @@ type ViewState =
   | {kind: 'home'}
   | {kind: 'catalog'; category: 'latest' | 'series' | 'movies' | 'archive'; title: string; page: number}
   | {kind: 'series'; url: string; fallbackItem?: MediaItem}
-  | {kind: 'watch'; url: string; fallbackItem?: MediaItem}
-  | {kind: 'api'};
+  | {kind: 'watch'; url: string; fallbackItem?: MediaItem};
 
 const HISTORY_STORAGE_KEY = 'eilin_watch_history_v1';
 const FAVORITES_STORAGE_KEY = 'eilin_favorites_v1';
+
+const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  siteName: 'ايلين سينما',
+  tagline: 'منصة الدراما والأفلام التركية',
+  introEnabled: true,
+  introDurationMs: 2600,
+  introSubtitle: 'عالم الدراما والأفلام التركية',
+  heroRotateMs: 7000,
+  autoPlayNextEpisode: true,
+  showPlayerWatermark: true,
+  watermarkPosition: 'top-right',
+  syncIntervalMinutes: 2,
+  disabledServers: [],
+  serverOrder: [],
+  externalAppBanner: 'متصل بمنصة ايلين عبر API v2 الموحد',
+};
+
+function isEileenAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/eileen';
+}
+
+function decodeBase64UrlClient(input: string): string {
+  try {
+    const padded = input
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .padEnd(Math.ceil(input.length / 4) * 4, '=');
+    const bin = atob(padded);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function getEmbedTargetFromQuery(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('embed') !== '1') return null;
+  const directUrl = params.get('url')?.trim() || '';
+  if (directUrl) return directUrl;
+  const rawId = params.get('id')?.trim() || '';
+  if (rawId) {
+    const decoded = decodeBase64UrlClient(rawId).trim();
+    return decoded || null;
+  }
+  return null;
+}
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -67,8 +116,15 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [introDone, setIntroDone] = useState(false);
-  const [view, setView] = useState<ViewState>({kind: 'home'});
+  const [embedTarget] = useState<string | null>(() => getEmbedTargetFromQuery());
+  const isEmbedMode = Boolean(embedTarget);
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isEileenAdminPath());
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  const [introDone, setIntroDone] = useState<boolean>(() => isEileenAdminPath() || Boolean(getEmbedTargetFromQuery()));
+  const [view, setView] = useState<ViewState>(() => {
+    const target = getEmbedTargetFromQuery();
+    return target ? {kind: 'watch', url: target} : {kind: 'home'};
+  });
   const [historyStack, setHistoryStack] = useState<ViewState[]>([]);
 
   // Data states
@@ -152,21 +208,56 @@ export default function App() {
     }
   }, []);
 
-  // Load home data immediately in the background while the splash intro plays
-  useEffect(() => {
-    fetchHome();
-  }, [fetchHome]);
+  const fetchSiteConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/site-config');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.settings) {
+        setSiteSettings(data.settings);
+        if (!data.settings.introEnabled) {
+          setIntroDone(true);
+        }
+      }
+    } catch {
+      // Keep default site settings gracefully
+    }
+  }, []);
 
-  // Silent automatic background sync for latest Turkish episodes every 2 minutes, on focus, and on reconnect
+  // Listen to browser navigation for hidden /eileen admin route
   useEffect(() => {
-    const interval = window.setInterval(silentRefreshHome, 2 * 60 * 1000);
+    const onPopState = () => {
+      const admin = isEileenAdminPath();
+      setIsAdminRoute(admin);
+      if (admin) setIntroDone(true);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Load home data & site config immediately in the background while the splash intro plays
+  useEffect(() => {
+    void fetchSiteConfig();
+    if (!isAdminRoute && !isEmbedMode) {
+      void fetchHome();
+    }
+  }, [fetchSiteConfig, fetchHome, isAdminRoute, isEmbedMode]);
+
+  // Silent automatic background sync for latest Turkish episodes on configured interval, focus, and reconnect
+  useEffect(() => {
+    if (isAdminRoute || isEmbedMode) return;
+    const intervalMs = Math.max(1, siteSettings.syncIntervalMinutes || 2) * 60 * 1000;
+    const interval = window.setInterval(() => {
+      void silentRefreshHome();
+      void fetchSiteConfig();
+    }, intervalMs);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        silentRefreshHome();
+        void silentRefreshHome();
       }
     };
     const onOnline = () => {
-      silentRefreshHome();
+      void silentRefreshHome();
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
@@ -175,7 +266,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
     };
-  }, [silentRefreshHome]);
+  }, [silentRefreshHome, fetchSiteConfig, isAdminRoute, siteSettings.syncIntervalMinutes]);
 
   // Smooth scroll progress beam & parallax listener
   useEffect(() => {
@@ -275,11 +366,12 @@ export default function App() {
   const picksStripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (featured.length <= 1 || view.kind !== 'home') return;
+    const rotateMs = Math.max(3000, Math.min(20000, siteSettings.heroRotateMs || 7000));
     const timer = window.setInterval(() => {
       setHeroIdx((prev) => (prev + 1) % featured.length);
-    }, 7000);
+    }, rotateMs);
     return () => window.clearInterval(timer);
-  }, [featured.length, view.kind, heroIdx]);
+  }, [featured.length, view.kind, heroIdx, siteSettings.heroRotateMs]);
 
   const selectHeroIndex = useCallback(
     (idx: number) => {
@@ -485,7 +577,7 @@ export default function App() {
 
   // Android TV & Smart TV spatial D-Pad navigation + remote Back key
   useTvSpatialNavigation({
-    disabled: !introDone,
+    disabled: !introDone || isAdminRoute,
     onBack: useCallback(() => {
       if (searchOpen) {
         setSearchOpen(false);
@@ -597,12 +689,89 @@ export default function App() {
     return watchHistory.find((h) => h.url === view.url)?.progressSeconds || 0;
   }, [view, watchHistory]);
 
+  if (isAdminRoute) {
+    return (
+      <AdminDashboard
+        onExitAdmin={() => {
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
+          setIntroDone(true);
+          void fetchHome();
+          void fetchSiteConfig();
+        }}
+        onSettingsUpdated={(updated) => {
+          setSiteSettings(updated);
+        }}
+        onCatalogMutated={() => {
+          void fetchHome();
+        }}
+      />
+    );
+  }
+
+  if (isEmbedMode && view.kind === 'watch') {
+    return (
+      <div className="min-h-dvh bg-black text-white flex flex-col items-center justify-center p-0 sm:p-3">
+        <div className="w-full max-w-[1440px]">
+          {watchError ? (
+            <div className="w-full aspect-video rounded-xl bg-[#10121B] border border-rose-500/30 flex flex-col items-center justify-center p-6 text-center gap-4">
+              <p className="text-base font-semibold text-white">{watchError}</p>
+              <button
+                type="button"
+                onClick={() => setView({...view})}
+                className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-bold text-sm cursor-pointer"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : (
+            <CinemaPlayer
+              episodeUrl={watchDetail?.url || view.url}
+              title={watchDetail?.title || ''}
+              poster={watchDetail?.poster || ''}
+              servers={watchDetail?.servers || []}
+              initialTime={savedProgressForWatch}
+              externalLoading={watchLoading || !watchDetail}
+              hasNextEpisode={Boolean(watchDetail?.nextEpisode)}
+              nextEpisodeTitle={watchDetail?.nextEpisode?.title}
+              autoPlayNext={siteSettings.autoPlayNextEpisode}
+              showWatermark={siteSettings.showPlayerWatermark}
+              watermarkPosition={siteSettings.watermarkPosition}
+              onNextEpisode={() => {
+                if (watchDetail?.nextEpisode) {
+                  setView({kind: 'watch', url: watchDetail.nextEpisode.url});
+                }
+              }}
+              onRefreshServers={async () => {
+                if (!watchDetail?.url) return;
+                try {
+                  const res = await fetch(
+                    `/api/watch?url=${encodeURIComponent(watchDetail.url)}&refresh=1`,
+                  );
+                  if (res.ok) {
+                    const fresh: WatchDetail = await res.json();
+                    setWatchDetail(fresh);
+                  }
+                } catch {
+                  // Keep current streams
+                }
+              }}
+              onProgress={handlePlayerProgress}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-[#07080D] text-[#F4F5F8] flex flex-col">
-      {/* Fullscreen 4K Turkish Drama + Cutout Logo Splash */}
-      {!introDone && (
+      {/* Classic Cinematic 4K Turkish Drama + Cutout Logo Splash */}
+      {!introDone && siteSettings.introEnabled && (
         <CinematicIntro
           backdropPoster={currentHero?.widePoster || currentHero?.poster}
+          durationMs={siteSettings.introDurationMs}
+          subtitle={siteSettings.introSubtitle}
           onComplete={() => setIntroDone(true)}
         />
       )}
@@ -1600,6 +1769,9 @@ export default function App() {
                   externalLoading={watchLoading || !watchDetail}
                   hasNextEpisode={Boolean(watchDetail?.nextEpisode)}
                   nextEpisodeTitle={watchDetail?.nextEpisode?.title}
+                  autoPlayNext={siteSettings.autoPlayNextEpisode}
+                  showWatermark={siteSettings.showPlayerWatermark}
+                  watermarkPosition={siteSettings.watermarkPosition}
                   onNextEpisode={() => {
                     if (watchDetail?.nextEpisode) handleOpenMedia(watchDetail.nextEpisode);
                   }}
@@ -1682,7 +1854,7 @@ export default function App() {
           </div>
         )}
 
-        {view.kind === 'api' && <ApiDocsView onBack={goBack} />}
+        {/* Clean view boundary */}
 
       </main>
 
@@ -1704,16 +1876,7 @@ export default function App() {
               referrerPolicy="no-referrer"
             />
           </button>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => navigateTo({kind: 'api'})}
-              className="tv-focusable px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 hover:text-amber-300 transition-colors cursor-pointer"
-            >
-              بوابة API للتطبيقات
-            </button>
-            <p className="text-xs text-zinc-500 font-mono-nums">ايلين © 2027</p>
-          </div>
+          <p className="text-xs text-zinc-500 font-mono-nums">ايلين © 2027</p>
         </div>
       </footer>
 

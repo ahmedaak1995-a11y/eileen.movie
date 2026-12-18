@@ -11,6 +11,8 @@ export interface MediaItem {
   badge?: string;
   seriesSlug?: string;
   pickReason?: 'latest' | 'daily';
+  description?: string;
+  isCustom?: boolean;
 }
 
 export interface WatchServer {
@@ -23,6 +25,7 @@ export interface WatchServer {
 
 export interface ResolvedStream {
   name: string;
+  label?: string;
   mode: 'hls' | 'mp4' | 'iframe' | 'unavailable';
   url: string;
   proxyUrl?: string;
@@ -30,6 +33,7 @@ export interface ResolvedStream {
   preferProxy?: boolean;
   quality?: string;
   error?: string;
+  isAdFree?: boolean;
 }
 
 export interface SeriesDetail {
@@ -77,5 +81,61 @@ export interface WatchHistoryItem {
   episodeNumber?: string;
   progressSeconds: number;
   durationSeconds: number;
+  updatedAt: number;
+}
+
+export interface SiteSettings {
+  siteName: string;
+  tagline: string;
+  introEnabled: boolean;
+  introDurationMs: number;
+  introSubtitle: string;
+  heroRotateMs: number;
+  autoPlayNextEpisode: boolean;
+  showPlayerWatermark: boolean;
+  watermarkPosition: 'top-right' | 'top-left';
+  syncIntervalMinutes: number;
+  disabledServers: string[];
+  serverOrder: string[];
+  externalAppBanner: string;
+}
+
+export interface CustomServerEntry {
+  name: string;
+  label: string;
+  url: string;
+  mode: 'hls' | 'mp4' | 'iframe';
+  quality?: string;
+}
+
+export interface CustomEpisodeEntry {
+  id: string;
+  title: string;
+  episodeNumber: string;
+  poster?: string;
+  servers: CustomServerEntry[];
+}
+
+export interface CustomMediaEntry {
+  id: string;
+  title: string;
+  type: MediaType;
+  poster: string;
+  widePoster?: string;
+  story: string;
+  cast: string[];
+  badge?: string;
+  featured: boolean;
+  servers: CustomServerEntry[];
+  episodes: CustomEpisodeEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminSnapshot {
+  settings: SiteSettings;
+  curatedOverrides: MediaItem[];
+  hiddenUrls: string[];
+  customMedia: CustomMediaEntry[];
   updatedAt: number;
 }

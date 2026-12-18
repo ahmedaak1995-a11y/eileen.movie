@@ -162,35 +162,35 @@
 }
 
 .animate-splash-poster {
-  animation: splashPosterKenBurns 3200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashPosterKenBurns 5000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-splash-glow {
-  animation: splashBackdropGlow 2800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashBackdropGlow 4200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-splash-logo {
-  animation: splashLogoCinema 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashLogoCinema 3200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-splash-beam {
-  animation: splashAnamorphicBeam 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashAnamorphicBeam 3400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-splash-sheen {
-  animation: splashSheen 2400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: splashSheen 3200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-splash-title {
-  animation: splashTitleReveal 2200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: splashTitleReveal 2600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-splash-bar {
-  animation: splashProgressFill 2850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: splashProgressFill 5000ms linear forwards;
 }
 
 .animate-view-enter {
-  animation: cinemaViewEnter 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: cinemaViewEnter 460ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .animate-shimmer {
