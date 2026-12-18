@@ -13,6 +13,15 @@ import type {
   WatchServer,
 } from './src/types.ts';
 import {createApiV1Router, type CatalogCategory} from './server/apiV1.ts';
+import {createAndroidBridgeRouter} from './server/androidBridge.ts';
+import {
+  CatalogDeduplicator,
+  collectExternalSourcesCatalog,
+  inspectExternalSource,
+  isRegisteredExternalSourceUrl,
+  scrapeExternalSeriesDetail,
+  scrapeExternalWatchEmbeds,
+} from './server/externalSources.ts';
 import {
   addOrUpdateCuratedItem,
   bumpPlatformRevision,
@@ -20,15 +29,21 @@ import {
   customEntryUrl,
   customEpisodeUrl,
   deleteCustomMedia,
+  deleteExternalSource,
   getAdminSnapshot,
+  getAndroidBridgeSettings,
   getPlatformRevision,
   getSiteSettings,
   removeCuratedItem,
   reorderCuratedItems,
+  rotateAndroidBridgeToken,
   subscribePlatformUpdates,
   toggleHiddenUrl,
+  updateAndroidBridgeSettings,
   updateSiteSettings,
   upsertCustomMedia,
+  upsertExternalSource,
+  verifyAndroidBridgeToken,
 } from './server/adminStore.ts';
 import {
   clearAdminSessionCookie,
@@ -92,6 +107,7 @@ function isCustomEilinUrl(rawUrl: string): boolean {
 
 function isAllowedQesehUrl(rawUrl: string): boolean {
   if (isCustomEilinUrl(rawUrl)) return true;
+  if (isRegisteredExternalSourceUrl(rawUrl)) return true;
   try {
     const u = new URL(rawUrl);
     return (
@@ -865,18 +881,38 @@ function applyAdminCatalogOverlays(rawCatalog: HomeCatalog): HomeCatalog {
   const curated = filterHidden(snap.curatedOverrides);
   const curatedUrls = new Set(curated.map((c) => canonicalUrl(c.url)));
 
-  const mergedFeatured = [
+  const featuredDedupe = new CatalogDeduplicator();
+  const mergedFeatured = featuredDedupe.filterUnique([
     ...curated,
     ...customFeatured.filter((c) => !curatedUrls.has(canonicalUrl(c.url))),
     ...filterHidden(rawCatalog.featured).filter((c) => !curatedUrls.has(canonicalUrl(c.url))),
-  ].slice(0, 12);
+  ]).unique.slice(0, 12);
+
+  const latestDedupe = new CatalogDeduplicator();
+  const moviesDedupe = new CatalogDeduplicator();
+  const seriesDedupe = new CatalogDeduplicator();
+  const completedDedupe = new CatalogDeduplicator();
+
+  const customSections = (rawCatalog.customSections || [])
+    .map((sec) => ({
+      ...sec,
+      items: filterHidden(sec.items),
+    }))
+    .filter((sec) => sec.items.length > 0);
 
   return {
     featured: mergedFeatured,
-    latestEpisodes: [...customEpisodes, ...filterHidden(rawCatalog.latestEpisodes)],
-    movies: [...customMovies, ...filterHidden(rawCatalog.movies)],
-    allSeries: [...customSeries, ...filterHidden(rawCatalog.allSeries)],
-    completedSeries: filterHidden(rawCatalog.completedSeries),
+    latestEpisodes: latestDedupe.filterUnique([
+      ...customEpisodes,
+      ...filterHidden(rawCatalog.latestEpisodes),
+    ]).unique,
+    movies: moviesDedupe.filterUnique([...customMovies, ...filterHidden(rawCatalog.movies)]).unique,
+    allSeries: seriesDedupe.filterUnique([
+      ...customSeries,
+      ...filterHidden(rawCatalog.allSeries),
+    ]).unique,
+    completedSeries: completedDedupe.filterUnique(filterHidden(rawCatalog.completedSeries)).unique,
+    customSections,
     fetchedAt: rawCatalog.fetchedAt,
     dailyDate: rawCatalog.dailyDate,
   };
@@ -898,24 +934,46 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
       fetchTextWithRetry(`${BASE_URL}/category/alarshif/`),
     ]);
 
-    const latestEpisodes =
+    const rawLatest =
       results[0].status === 'fulfilled'
         ? parseArticles(results[0].value)
         : stale?.latestEpisodes || [];
-    const movies =
+    const rawMovies =
       results[1].status === 'fulfilled' ? parseArticles(results[1].value) : stale?.movies || [];
-    const allSeries =
+    const rawAllSeries =
       results[2].status === 'fulfilled' ? parseArticles(results[2].value) : stale?.allSeries || [];
-    const completedSeries =
+    const rawCompleted =
       results[3].status === 'fulfilled'
         ? parseArticles(results[3].value)
         : stale?.completedSeries || [];
 
     const anySucceeded = results.some((r) => r.status === 'fulfilled');
-    if (!anySucceeded || (latestEpisodes.length === 0 && allSeries.length === 0 && movies.length === 0)) {
+    if (!anySucceeded || (rawLatest.length === 0 && rawAllSeries.length === 0 && rawMovies.length === 0)) {
       if (stale) return stale;
       throw new Error('تعذر جلب كتالوج المصدر حالياً');
     }
+
+    // Strict cross-source deduplicator seeded with primary catalog + admin custom entries
+    const customSeed = getAdminSnapshot().customMedia.map(customEntryToMediaItem);
+    const dedupe = new CatalogDeduplicator([
+      ...customSeed,
+      ...rawLatest,
+      ...rawMovies,
+      ...rawAllSeries,
+      ...rawCompleted,
+    ]);
+
+    const extResult = await collectExternalSourcesCatalog(dedupe).catch(() => ({
+      latestEpisodes: [] as MediaItem[],
+      movies: [] as MediaItem[],
+      allSeries: [] as MediaItem[],
+      customSections: [],
+    }));
+
+    const latestEpisodes = [...rawLatest, ...extResult.latestEpisodes];
+    const movies = [...rawMovies, ...extResult.movies];
+    const allSeries = [...rawAllSeries, ...extResult.allSeries];
+    const completedSeries = rawCompleted;
 
     const featuredRaw = buildDailyFeatured(
       latestEpisodes,
@@ -952,6 +1010,7 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
       movies,
       allSeries,
       completedSeries,
+      customSections: extResult.customSections,
       fetchedAt: Date.now(),
       dailyDate: todayKey,
     };
@@ -993,6 +1052,17 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
   const cacheKey = `series:${url}`;
   const {fresh, stale} = getCached<SeriesDetail>(cacheKey);
   if (fresh) return fresh;
+
+  if (isRegisteredExternalSourceUrl(url)) {
+    try {
+      const extDetail = await scrapeExternalSeriesDetail(url);
+      setCached(cacheKey, extDetail, 3 * 60 * 1000);
+      return extDetail;
+    } catch (err) {
+      if (stale) return stale;
+      throw err;
+    }
+  }
 
   try {
     const html = await fetchTextWithRetry(url);
@@ -1084,6 +1154,37 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
   const cacheKey = `watch:${url}`;
   const {fresh, stale} = getCached<WatchDetail>(cacheKey);
   if (fresh && !bypassCache) return fresh;
+
+  if (isRegisteredExternalSourceUrl(url)) {
+    return coalesce(cacheKey, async () => {
+      try {
+        const ext = await scrapeExternalWatchEmbeds(url);
+        const detail: WatchDetail = {
+          title: ext.title,
+          url,
+          type: 'episode',
+          poster: ext.poster,
+          story: ext.story,
+          cast: [],
+          servers: ext.streams.map((s, idx) => ({
+            name: s.name,
+            label: s.label,
+            id: s.url,
+            priority: idx + 1,
+            kind: s.mode === 'hls' ? 'hls-capable' : s.mode === 'mp4' ? 'mp4-capable' : 'embed',
+          })),
+          episodes: [],
+          nextEpisode: null,
+          prevEpisode: null,
+        };
+        setCached(cacheKey, detail, 2 * 60 * 1000);
+        return detail;
+      } catch (err) {
+        if (stale) return stale;
+        throw err;
+      }
+    });
+  }
 
   return coalesce(cacheKey, async () => {
     try {
@@ -1329,6 +1430,24 @@ async function resolveUnifiedStreams(url: string, bypassCache = false): Promise<
     }));
   }
 
+  if (isRegisteredExternalSourceUrl(url)) {
+    const detail = await loadWatchDetail(url, bypassCache);
+    return detail.servers.map((srv) => {
+      const mode: ResolvedStream['mode'] =
+        srv.kind === 'hls-capable' ? 'hls' : srv.kind === 'mp4-capable' ? 'mp4' : 'iframe';
+      return {
+        name: srv.name,
+        label: srv.label,
+        mode,
+        url: mode === 'mp4' ? `/api/proxy-mp4?url=${encodeURIComponent(srv.id)}` : srv.id,
+        proxyUrl: mode === 'hls' ? `/api/hls-proxy?url=${encodeURIComponent(srv.id)}` : undefined,
+        embedUrl: mode === 'iframe' ? srv.id : undefined,
+        quality: mode === 'hls' ? 'Multi-HD HLS' : mode === 'mp4' ? 'HD MP4' : 'مشغل محمي',
+        isAdFree: true,
+      };
+    });
+  }
+
   const settings = getSiteSettings();
   const disabledSet = new Set(settings.disabledServers.map((s) => s.toLowerCase()));
   const orderMap = new Map(settings.serverOrder.map((s, idx) => [s.toLowerCase(), idx]));
@@ -1398,6 +1517,25 @@ async function createServer() {
   });
   app.use('/api/v2', contentApiRouter);
   app.use('/api/v1', contentApiRouter);
+
+  // Internal Silent Android Content Bridge (/api/android/*)
+  app.use(
+    '/api/android',
+    createAndroidBridgeRouter({
+      isAllowedUrl: isAllowedQesehUrl,
+      loadHomeCatalog,
+      loadCatalogPage,
+      searchCatalog,
+      loadSeriesDetail,
+      loadWatchDetail,
+      resolveUnifiedStreams,
+      getSiteSettings,
+      getAndroidBridgeSettings,
+      verifyAndroidBridgeToken,
+      getPlatformRevision,
+      subscribePlatformUpdates,
+    }),
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({ok: true});
@@ -1610,6 +1748,60 @@ async function createServer() {
     } catch {
       res.status(502).json({ok: false, error: 'فشل تحديث الكتالوج من المصدر'});
     }
+  });
+
+  // External Multi-Source Inspection, Import & Deletion (Admin Only)
+  app.post('/api/admin/sources/inspect', requireAdminAuth, async (req, res) => {
+    const baseUrl = String(req.body?.baseUrl || '').trim();
+    if (!baseUrl) {
+      return res.status(400).json({ok: false, error: 'يرجى إدخال رابط الموقع الخارجي'});
+    }
+    try {
+      const result = await inspectExternalSource(baseUrl);
+      res.json({ok: true, ...result});
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر فحص الموقع الخارجي واستخراج الأقسام',
+      });
+    }
+  });
+
+  app.post('/api/admin/sources', requireAdminAuth, async (req, res) => {
+    try {
+      const saved = upsertExternalSource(req.body || {});
+      memoryCache.delete('home_catalog_v1');
+      if (req.body?.syncNow) {
+        await loadHomeCatalog(true).catch(() => null);
+      }
+      res.json({
+        ok: true,
+        source: saved,
+        externalSources: getAdminSnapshot().externalSources,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر حفظ المصدر الخارجي',
+      });
+    }
+  });
+
+  app.delete('/api/admin/sources/:id', requireAdminAuth, (req, res) => {
+    const externalSources = deleteExternalSource(String(req.params.id || ''));
+    memoryCache.delete('home_catalog_v1');
+    res.json({ok: true, externalSources});
+  });
+
+  // Internal Android Silent Server Settings & Pairing Token Control (Admin Only)
+  app.put('/api/admin/android-bridge', requireAdminAuth, (req, res) => {
+    const androidBridge = updateAndroidBridgeSettings(req.body || {});
+    res.json({ok: true, androidBridge});
+  });
+
+  app.post('/api/admin/android-bridge/rotate-token', requireAdminAuth, (_req, res) => {
+    const {token, settings} = rotateAndroidBridgeToken();
+    res.json({ok: true, token, androidBridge: settings});
   });
 
   app.post('/api/admin/probe-servers', requireAdminAuth, async (req, res) => {

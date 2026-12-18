@@ -1021,7 +1021,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleOpenMedia(currentHero)}
-                              className="tv-focusable inline-flex items-center gap-2.5 min-h-[48px] px-7 py-3 rounded-xl bg-gradient-to-l from-rose-600 via-rose-500 to-amber-500 text-white font-bold text-sm sm:text-base shadow-[0_14px_34px_-10px_rgba(244,63,94,0.65)] hover:brightness-110 active:scale-[0.97] transition-all cursor-pointer"
+                              className="tv-focusable btn-cinema-primary inline-flex items-center gap-2.5 min-h-[48px] px-7 py-3 rounded-xl bg-gradient-to-l from-rose-600 via-rose-500 to-amber-500 text-white font-bold text-sm sm:text-base shadow-[0_14px_34px_-10px_rgba(244,63,94,0.65)] cursor-pointer"
                             >
                               <Play className="w-5 h-5 fill-current" />
                               <span>مشاهدة الآن</span>
@@ -1030,7 +1030,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => toggleFavorite(currentHero)}
-                              className="tv-focusable inline-flex items-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 active:scale-[0.97] border border-white/10 text-white font-semibold text-sm transition-all cursor-pointer"
+                              className="tv-focusable btn-cinema-glass inline-flex items-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 hover:border-white/20 text-white font-semibold text-sm cursor-pointer"
                             >
                               <Bookmark
                                 className={`w-4 h-4 ${
@@ -1054,7 +1054,7 @@ export default function App() {
                             type="button"
                             onClick={() => handleOpenMedia(currentHero)}
                             aria-label={`مشاهدة ${currentHero.title}`}
-                            className="tv-focusable hidden lg:block w-48 xl:w-56 2xl:w-64 aspect-[2/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_28px_70px_-15px_rgba(0,0,0,0.92)] shrink-0 group cursor-pointer transition-transform duration-300 hover:scale-[1.03]"
+                            className="tv-focusable animate-poster-settle hidden lg:block w-48 xl:w-56 2xl:w-64 aspect-[2/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_28px_70px_-15px_rgba(0,0,0,0.92)] shrink-0 group cursor-pointer transition-transform duration-300 hover:scale-[1.03] active:scale-[0.98]"
                           >
                             <img
                               src={currentHero.poster}
@@ -1275,7 +1275,7 @@ export default function App() {
                             },
                           })
                         }
-                        className="tv-focusable group w-64 sm:w-72 shrink-0 rounded-2xl bg-[#10121B] border border-white/[0.07] overflow-hidden text-right hover:border-amber-400/40 transition-all cursor-pointer"
+                        className="tv-focusable animate-card-drop group w-64 sm:w-72 shrink-0 rounded-2xl bg-[#10121B] border border-white/[0.07] overflow-hidden text-right hover:border-amber-400/45 hover:shadow-[0_14px_30px_-12px_rgba(251,146,60,0.28)] active:scale-[0.97] transition-all cursor-pointer"
                       >
                         <div className="relative aspect-video bg-[#161925]">
                           {item.poster && (
@@ -1399,6 +1399,19 @@ export default function App() {
                       })
                     }
                   />
+
+                  {(homeData.customSections || []).map((section) => (
+                    <CarouselRow
+                      key={section.id}
+                      title={section.title}
+                      subtitle={
+                        section.subtitle ||
+                        (section.sourceName ? `مستورد من ${section.sourceName}` : undefined)
+                      }
+                      items={section.items}
+                      onSelect={handleOpenMedia}
+                    />
+                  ))}
                 </>
               )
             )}
@@ -1485,7 +1498,7 @@ export default function App() {
                       setView({...view, page: Math.max(1, view.page - 1)});
                       window.scrollTo({top: 0, behavior: 'smooth'});
                     }}
-                    className="tv-focusable inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-[#10121B] border border-white/10 text-sm font-semibold text-white disabled:opacity-35 hover:border-amber-400/40 active:scale-[0.97] transition-all cursor-pointer disabled:cursor-not-allowed"
+                    className="tv-focusable btn-cinema-glass inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-[#10121B] border border-white/10 text-sm font-semibold text-white disabled:opacity-35 hover:border-amber-400/40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronRight className="w-4 h-4" />
                     <span>الصفحة السابقة</span>
@@ -1501,7 +1514,7 @@ export default function App() {
                       setView({...view, page: view.page + 1});
                       window.scrollTo({top: 0, behavior: 'smooth'});
                     }}
-                    className="tv-focusable inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-rose-600/90 to-amber-500/90 hover:brightness-110 text-sm font-bold text-white shadow-[0_10px_28px_-10px_rgba(244,63,94,0.55)] active:scale-[0.97] transition-all cursor-pointer"
+                    className="tv-focusable btn-cinema-primary inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-rose-600/90 to-amber-500/90 text-sm font-bold text-white shadow-[0_10px_28px_-10px_rgba(244,63,94,0.55)] cursor-pointer"
                   >
                     <span>الصفحة التالية</span>
                     <ChevronLeft className="w-4 h-4" />
@@ -1589,7 +1602,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleOpenMedia(seriesDetail.episodes[0])}
-                              className="tv-focusable inline-flex items-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white font-bold text-sm cursor-pointer shadow-lg hover:brightness-110 active:scale-[0.97] transition-all"
+                              className="tv-focusable btn-cinema-primary inline-flex items-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white font-bold text-sm cursor-pointer shadow-lg"
                             >
                               <Play className="w-5 h-5 fill-current" />
                               <span>ابدأ من الحلقة الأولى</span>
@@ -1602,7 +1615,7 @@ export default function App() {
                                     seriesDetail.episodes[seriesDetail.episodes.length - 1],
                                   )
                                 }
-                                className="tv-focusable inline-flex items-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-semibold text-sm cursor-pointer active:scale-[0.97] transition-all"
+                                className="tv-focusable btn-cinema-glass inline-flex items-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 hover:border-white/20 text-white font-semibold text-sm cursor-pointer"
                               >
                                 <span>أحدث حلقة</span>
                               </button>
@@ -1728,7 +1741,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleOpenMedia(watchDetail.prevEpisode!)}
-                      className="tv-focusable min-h-[44px] px-4 py-2 rounded-xl bg-[#10121B] border border-white/10 text-xs sm:text-sm font-medium text-zinc-200 hover:text-white cursor-pointer whitespace-nowrap"
+                      className="tv-focusable btn-cinema-glass min-h-[44px] px-4 py-2 rounded-xl bg-[#10121B] border border-white/10 hover:border-white/25 text-xs sm:text-sm font-medium text-zinc-200 hover:text-white cursor-pointer whitespace-nowrap"
                     >
                       الحلقة السابقة
                     </button>
@@ -1737,7 +1750,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleOpenMedia(watchDetail.nextEpisode!)}
-                      className="tv-focusable min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap"
+                      className="tv-focusable btn-cinema-primary min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap"
                     >
                       الحلقة التالية
                     </button>
@@ -1820,17 +1833,18 @@ export default function App() {
                         حلقات المسلسل ({watchDetail.episodes.length})
                       </h2>
                       <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
-                        {watchDetail.episodes.map((ep) => {
+                        {watchDetail.episodes.map((ep, idx) => {
                           const isCurrent = ep.url === watchDetail.url;
                           return (
                             <button
                               key={ep.id}
                               type="button"
                               onClick={() => handleOpenMedia(ep)}
-                              className={`tv-focusable min-h-[52px] px-4 py-3 rounded-xl border text-right transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              style={{animationDelay: `${Math.min(idx * 24, 240)}ms`}}
+                              className={`tv-focusable animate-card-drop min-h-[52px] px-4 py-3 rounded-xl border text-right transition-all duration-200 active:scale-[0.97] cursor-pointer flex items-center justify-between gap-2 ${
                                 isCurrent
-                                  ? 'bg-gradient-to-l from-rose-500/20 to-amber-500/20 border-amber-400 text-white font-bold'
-                                  : 'bg-[#10121B] border-white/[0.07] text-zinc-300 hover:text-white hover:border-white/25'
+                                  ? 'bg-gradient-to-l from-rose-500/20 to-amber-500/20 border-amber-400 text-white font-bold shadow-[0_10px_24px_-12px_rgba(251,146,60,0.45)]'
+                                  : 'bg-[#10121B] border-white/[0.07] text-zinc-300 hover:text-white hover:border-amber-400/35 hover:-translate-y-0.5'
                               }`}
                             >
                               <span className="text-xs sm:text-sm line-clamp-1">

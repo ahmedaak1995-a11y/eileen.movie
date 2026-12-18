@@ -648,6 +648,13 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
             movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
             allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
             completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            customSections: (catalog.customSections || []).map((sec) => ({
+              id: sec.id,
+              title: sec.title,
+              subtitle: sec.subtitle || '',
+              sourceName: sec.sourceName || 'ايلين',
+              items: sec.items.map((i) => formatMediaItem(i, origin, apiPrefix)),
+            })),
           },
         },
         meta: {
@@ -702,6 +709,13 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           movies: mergeUnique(catalog.movies, page2Movies),
           series: mergeUnique(catalog.allSeries, page2Series),
           completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          customSections: (catalog.customSections || []).map((sec) => ({
+            id: sec.id,
+            title: sec.title,
+            subtitle: sec.subtitle || '',
+            sourceName: sec.sourceName || 'ايلين',
+            items: sec.items.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          })),
         },
         meta: {apiVersion: API_VERSION, revision, fetchedAt: catalog.fetchedAt},
       });
@@ -763,6 +777,13 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
           allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
           completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          customSections: (catalog.customSections || []).map((sec) => ({
+            id: sec.id,
+            title: sec.title,
+            subtitle: sec.subtitle || '',
+            sourceName: sec.sourceName || 'ايلين',
+            items: sec.items.map((i) => formatMediaItem(i, origin, apiPrefix)),
+          })),
         },
         meta: {
           apiVersion: API_VERSION,
@@ -1125,6 +1146,13 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         movies: catalog.movies.map((i) => formatMediaItem(i, origin, apiPrefix)),
         allSeries: catalog.allSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
         completedSeries: catalog.completedSeries.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        customSections: (catalog.customSections || []).map((sec) => ({
+          id: sec.id,
+          title: sec.title,
+          subtitle: sec.subtitle || '',
+          sourceName: sec.sourceName || 'ايلين',
+          items: sec.items.map((i) => formatMediaItem(i, origin, apiPrefix)),
+        })),
       };
       const etag = `"eilin-v2-${crypto.createHash('sha1').update(`${revision}:${catalog.dailyDate}:${catalog.fetchedAt}:${catalog.latestEpisodes[0]?.id || ''}`).digest('hex').slice(0, 16)}"`;
       res.setHeader('ETag', etag);

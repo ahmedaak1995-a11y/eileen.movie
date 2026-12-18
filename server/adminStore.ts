@@ -1,8 +1,13 @@
+import crypto from 'crypto';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 import type {
   AdminSnapshot,
+  AndroidBridgeSettings,
   CustomMediaEntry,
+  ExternalSourceConfig,
+  ExternalSourceSection,
   MediaItem,
   SiteSettings,
 } from '../src/types.ts';
@@ -38,12 +43,31 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   syncIntervalMinutes: 2,
   disabledServers: [],
   serverOrder: DEFAULT_SERVER_ORDER,
-  externalAppBanner: 'متصل بمنصة ايلين عبر API v2 الموحد',
+  externalAppBanner: 'متصل بمنصة ايلين عبر السيرفر الصامت v2',
+};
+
+export const DEFAULT_ANDROID_BRIDGE: AndroidBridgeSettings = {
+  enabled: true,
+  packageName: 'app.eilin.cinema',
+  minVersionCode: 1,
+  silentSyncIntervalMinutes: 2,
+  requireToken: false,
+  hasToken: false,
+  tokenPreview: '',
+  otaBanner: 'مزامنة صامتة نشطة مع منصة ايلين 4K',
 };
 
 export interface PlatformUpdateEvent {
   revision: number;
-  reason: 'catalog' | 'settings' | 'curated' | 'hidden' | 'custom_media' | 'sync';
+  reason:
+    | 'catalog'
+    | 'settings'
+    | 'curated'
+    | 'hidden'
+    | 'custom_media'
+    | 'sources'
+    | 'android_bridge'
+    | 'sync';
   timestamp: number;
 }
 
@@ -82,11 +106,18 @@ export function subscribePlatformUpdates(
   };
 }
 
-const DEFAULT_SNAPSHOT: AdminSnapshot = {
+interface StoredSnapshot extends AdminSnapshot {
+  androidTokenHash?: string;
+}
+
+const DEFAULT_SNAPSHOT: StoredSnapshot = {
   settings: DEFAULT_SITE_SETTINGS,
   curatedOverrides: [],
   hiddenUrls: [],
   customMedia: [],
+  externalSources: [],
+  androidBridge: DEFAULT_ANDROID_BRIDGE,
+  androidTokenHash: '',
   updatedAt: Date.now(),
 };
 
@@ -96,11 +127,45 @@ function ensureDataDir() {
   }
 }
 
-function isSafeHttpUrl(raw?: string): boolean {
+export function isPrivateOrReservedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    lower === 'localhost' ||
+    lower === '0.0.0.0' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  const ipVer = net.isIP(lower);
+  if (ipVer === 4) {
+    const parts = lower.split('.').map(Number);
+    if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  } else if (ipVer === 6) {
+    if (
+      lower === '::1' ||
+      lower === '::' ||
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe80')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isSafeHttpUrl(raw?: string): boolean {
   if (!raw) return false;
   try {
     const u = new URL(raw);
-    return u.protocol === 'https:' || u.protocol === 'http:';
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    return !isPrivateOrReservedHost(u.hostname);
   } catch {
     return false;
   }
@@ -111,13 +176,13 @@ function clampString(val: unknown, maxLen: number, fallback = ''): string {
   return val.trim().slice(0, maxLen);
 }
 
-function readSnapshotFromDisk(): AdminSnapshot {
+function readSnapshotFromDisk(): StoredSnapshot {
   try {
     if (!fs.existsSync(STORE_PATH)) {
       return structuredClone(DEFAULT_SNAPSHOT);
     }
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<AdminSnapshot>;
+    const parsed = JSON.parse(raw) as Partial<StoredSnapshot>;
     return {
       settings: {
         ...DEFAULT_SITE_SETTINGS,
@@ -139,6 +204,15 @@ function readSnapshotFromDisk(): AdminSnapshot {
       customMedia: Array.isArray(parsed.customMedia)
         ? parsed.customMedia.slice(0, 200)
         : [],
+      externalSources: Array.isArray(parsed.externalSources)
+        ? parsed.externalSources.slice(0, 25)
+        : [],
+      androidBridge: {
+        ...DEFAULT_ANDROID_BRIDGE,
+        ...(parsed.androidBridge || {}),
+        hasToken: Boolean(parsed.androidTokenHash),
+      },
+      androidTokenHash: typeof parsed.androidTokenHash === 'string' ? parsed.androidTokenHash : '',
       updatedAt: Number(parsed.updatedAt) || Date.now(),
     };
   } catch {
@@ -146,26 +220,103 @@ function readSnapshotFromDisk(): AdminSnapshot {
   }
 }
 
-let cachedSnapshot: AdminSnapshot = readSnapshotFromDisk();
+let cachedSnapshot: StoredSnapshot = readSnapshotFromDisk();
 
 function persistSnapshot(
-  next: AdminSnapshot,
+  next: StoredSnapshot,
   reason: PlatformUpdateEvent['reason'] = 'catalog',
 ) {
   ensureDataDir();
   cachedSnapshot = {...next, updatedAt: Date.now()};
   const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(cachedSnapshot, null, 2), {encoding: 'utf8', mode: 0o600});
+  fs.writeFileSync(tmpPath, JSON.stringify(cachedSnapshot, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
   fs.renameSync(tmpPath, STORE_PATH);
   bumpPlatformRevision(reason);
 }
 
 export function getAdminSnapshot(): AdminSnapshot {
-  return cachedSnapshot;
+  const {androidTokenHash: _hiddenHash, ...publicSnapshot} = cachedSnapshot;
+  return {
+    ...publicSnapshot,
+    androidBridge: {
+      ...cachedSnapshot.androidBridge,
+      hasToken: Boolean(cachedSnapshot.androidTokenHash),
+    },
+  };
 }
 
 export function getSiteSettings(): SiteSettings {
   return cachedSnapshot.settings;
+}
+
+export function getExternalSources(): ExternalSourceConfig[] {
+  return cachedSnapshot.externalSources;
+}
+
+export function getAndroidBridgeSettings(): AndroidBridgeSettings {
+  return {
+    ...cachedSnapshot.androidBridge,
+    hasToken: Boolean(cachedSnapshot.androidTokenHash),
+  };
+}
+
+export function updateAndroidBridgeSettings(
+  partial: Partial<AndroidBridgeSettings>,
+): AndroidBridgeSettings {
+  const cur = cachedSnapshot.androidBridge;
+  const next: AndroidBridgeSettings = {
+    enabled: typeof partial.enabled === 'boolean' ? partial.enabled : cur.enabled,
+    packageName: clampString(partial.packageName, 120, cur.packageName) || 'app.eilin.cinema',
+    minVersionCode:
+      typeof partial.minVersionCode === 'number'
+        ? Math.max(1, Math.min(999999, Math.round(partial.minVersionCode)))
+        : cur.minVersionCode,
+    silentSyncIntervalMinutes:
+      typeof partial.silentSyncIntervalMinutes === 'number'
+        ? Math.max(1, Math.min(60, Math.round(partial.silentSyncIntervalMinutes)))
+        : cur.silentSyncIntervalMinutes,
+    requireToken:
+      typeof partial.requireToken === 'boolean' ? partial.requireToken : cur.requireToken,
+    hasToken: Boolean(cachedSnapshot.androidTokenHash),
+    tokenPreview: cur.tokenPreview || '',
+    otaBanner: clampString(partial.otaBanner, 180, cur.otaBanner || ''),
+  };
+
+  persistSnapshot({...cachedSnapshot, androidBridge: next}, 'android_bridge');
+  return getAndroidBridgeSettings();
+}
+
+export function rotateAndroidBridgeToken(): {token: string; settings: AndroidBridgeSettings} {
+  const rawToken = `eilin_${crypto.randomBytes(24).toString('base64url')}`;
+  const hash = crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+  const preview = `${rawToken.slice(0, 10)}...${rawToken.slice(-4)}`;
+
+  persistSnapshot(
+    {
+      ...cachedSnapshot,
+      androidTokenHash: hash,
+      androidBridge: {
+        ...cachedSnapshot.androidBridge,
+        hasToken: true,
+        tokenPreview: preview,
+      },
+    },
+    'android_bridge',
+  );
+  return {token: rawToken, settings: getAndroidBridgeSettings()};
+}
+
+export function verifyAndroidBridgeToken(provided: string): boolean {
+  const expectedHash = cachedSnapshot.androidTokenHash;
+  if (!expectedHash || !provided) return false;
+  const providedHash = crypto.createHash('sha256').update(provided.trim(), 'utf8').digest('hex');
+  const a = Buffer.from(providedHash, 'hex');
+  const b = Buffer.from(expectedHash, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings {
@@ -224,6 +375,100 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   return nextSettings;
 }
 
+export function upsertExternalSource(
+  input: Partial<ExternalSourceConfig>,
+): ExternalSourceConfig {
+  const baseUrl = clampString(input.baseUrl, 500);
+  if (!isSafeHttpUrl(baseUrl)) {
+    throw new Error('رابط المصدر الخارجي غير صالح أو غير مسموح');
+  }
+  const normalizedBase = new URL(baseUrl).origin;
+  const id =
+    clampString(input.id, 80).replace(/[^a-zA-Z0-9_-]/g, '') ||
+    `src_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const existing = cachedSnapshot.externalSources.find((s) => s.id === id);
+
+  const cleanSections: ExternalSourceSection[] = Array.isArray(input.sections)
+    ? input.sections
+        .filter((sec) => sec && isSafeHttpUrl(sec.url))
+        .slice(0, 30)
+        .map((sec, idx) => ({
+          id:
+            clampString(sec.id, 80).replace(/[^a-zA-Z0-9_-]/g, '') ||
+            `sec_${idx + 1}_${Date.now().toString(36)}`,
+          title: clampString(sec.title, 120) || `قسم ${idx + 1}`,
+          url: clampString(sec.url, 600),
+          targetType:
+            sec.targetType === 'latest' ||
+            sec.targetType === 'series' ||
+            sec.targetType === 'movies'
+              ? sec.targetType
+              : 'section',
+          enabled: typeof sec.enabled === 'boolean' ? sec.enabled : true,
+          previewCount: typeof sec.previewCount === 'number' ? sec.previewCount : undefined,
+        }))
+    : existing?.sections || [];
+
+  const now = Date.now();
+  const entry: ExternalSourceConfig = {
+    id,
+    name: clampString(input.name, 100) || new URL(normalizedBase).hostname,
+    baseUrl: normalizedBase,
+    enabled: typeof input.enabled === 'boolean' ? input.enabled : true,
+    autoSync: typeof input.autoSync === 'boolean' ? input.autoSync : true,
+    sections: cleanSections,
+    lastSyncedAt: existing?.lastSyncedAt,
+    lastImportedCount: existing?.lastImportedCount,
+    lastSkippedDuplicates: existing?.lastSkippedDuplicates,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+
+  const nextSources = [
+    entry,
+    ...cachedSnapshot.externalSources.filter((s) => s.id !== id),
+  ].slice(0, 25);
+  persistSnapshot({...cachedSnapshot, externalSources: nextSources}, 'sources');
+  return entry;
+}
+
+export function updateExternalSourceSyncStats(
+  id: string,
+  stats: {importedCount: number; skippedDuplicates: number},
+) {
+  let changed = false;
+  const next = cachedSnapshot.externalSources.map((src) => {
+    if (src.id !== id) return src;
+    changed = true;
+    return {
+      ...src,
+      lastSyncedAt: Date.now(),
+      lastImportedCount: stats.importedCount,
+      lastSkippedDuplicates: stats.skippedDuplicates,
+    };
+  });
+  if (changed) {
+    cachedSnapshot = {...cachedSnapshot, externalSources: next, updatedAt: Date.now()};
+    try {
+      ensureDataDir();
+      const tmpPath = `${STORE_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(cachedSnapshot, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      fs.renameSync(tmpPath, STORE_PATH);
+    } catch {
+      // Non-fatal stats write
+    }
+  }
+}
+
+export function deleteExternalSource(id: string): ExternalSourceConfig[] {
+  const next = cachedSnapshot.externalSources.filter((s) => s.id !== id);
+  persistSnapshot({...cachedSnapshot, externalSources: next}, 'sources');
+  return next;
+}
+
 export function addOrUpdateCuratedItem(item: MediaItem): MediaItem[] {
   const safeUrl = clampString(item.url, 600);
   if (!safeUrl || (!isSafeHttpUrl(safeUrl) && !safeUrl.startsWith('eilin://'))) {
@@ -233,7 +478,10 @@ export function addOrUpdateCuratedItem(item: MediaItem): MediaItem[] {
     id: clampString(item.id, 180) || Buffer.from(safeUrl).toString('base64url'),
     title: clampString(item.title, 260) || 'عمل مميز',
     url: safeUrl,
-    poster: isSafeHttpUrl(item.poster) || item.poster.startsWith('/') ? clampString(item.poster, 600) : '',
+    poster:
+      isSafeHttpUrl(item.poster) || item.poster.startsWith('/')
+        ? clampString(item.poster, 600)
+        : '',
     ...(item.widePoster && (isSafeHttpUrl(item.widePoster) || item.widePoster.startsWith('/'))
       ? {widePoster: clampString(item.widePoster, 600)}
       : {}),

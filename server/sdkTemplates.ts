@@ -596,8 +596,17 @@ data class MediaItemDto(
     val imageProxyUrl: String?,
     val episodeNumber: String?,
     val badge: String?,
+    val sourceName: String?,
     val description: String?,
     val embedPlayerUrl: String?
+)
+
+data class CustomSectionDto(
+    val id: String,
+    val title: String,
+    val subtitle: String?,
+    val sourceName: String?,
+    val items: List<MediaItemDto>
 )
 
 data class StreamSourceDto(
@@ -621,7 +630,8 @@ data class HomeDataDto(
     val latestEpisodes: List<MediaItemDto>,
     val movies: List<MediaItemDto>,
     val allSeries: List<MediaItemDto>,
-    val completedSeries: List<MediaItemDto>
+    val completedSeries: List<MediaItemDto>,
+    val customSections: List<CustomSectionDto> = emptyList()
 )
 
 data class BootstrapDto(
@@ -637,7 +647,28 @@ data class LibraryDto(
     val latestEpisodes: List<MediaItemDto>,
     val movies: List<MediaItemDto>,
     val series: List<MediaItemDto>,
-    val completedSeries: List<MediaItemDto>
+    val completedSeries: List<MediaItemDto>,
+    val customSections: List<CustomSectionDto> = emptyList()
+)
+
+data class SilentSyncCatalogDto(
+    val dailyDate: String?,
+    val fetchedAt: Long?,
+    val featured: List<MediaItemDto>,
+    val latestEpisodes: List<MediaItemDto>,
+    val movies: List<MediaItemDto>,
+    val series: List<MediaItemDto>,
+    val completedSeries: List<MediaItemDto>,
+    val customSections: List<CustomSectionDto> = emptyList()
+)
+
+data class SilentSyncResponseDto(
+    val ok: Boolean,
+    val changed: Boolean,
+    val revision: Long,
+    val syncIntervalMinutes: Int?,
+    val manifest: Map<String, Any>?,
+    val catalog: SilentSyncCatalogDto?
 )
 
 data class SeriesDetailDto(
@@ -719,8 +750,32 @@ interface EilinApiService {
     suspend fun search(@Query("q") query: String): ApiEnvelope<Map<String, Any>>
 }
 
+/** Direct client for the internal Silent Android Bridge (${origin}/api/android/) */
+interface EilinAndroidBridgeService {
+    @GET("status")
+    suspend fun getStatus(): Map<String, Any>
+
+    @GET("manifest")
+    suspend fun getManifest(): ApiEnvelope<Map<String, Any>>
+
+    @GET("silent-sync")
+    suspend fun silentSync(
+        @Query("since") sinceRevision: Long = 0L,
+        @Query("refresh") refresh: String = "0"
+    ): SilentSyncResponseDto
+
+    @GET("series/{id}")
+    suspend fun getSeries(@Path("id") id: String): ApiEnvelope<SeriesDetailDto>
+
+    @GET("stream-bundle/{id}")
+    suspend fun getStreamBundle(
+        @Path("id") id: String,
+        @Query("refresh") refresh: String = "0"
+    ): ApiEnvelope<WatchDetailDto>
+}
+
 object EilinOkHttpFactory {
-    fun buildClient(apiKey: String? = null): OkHttpClient =
+    fun buildClient(apiKey: String? = null, androidBridgeKey: String? = null): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -730,6 +785,9 @@ object EilinOkHttpFactory {
                     .header("Accept", "application/json")
                 if (!apiKey.isNullOrBlank()) {
                     reqBuilder.header("X-API-Key", apiKey)
+                }
+                if (!androidBridgeKey.isNullOrBlank()) {
+                    reqBuilder.header("X-Android-Key", androidBridgeKey)
                 }
                 chain.proceed(reqBuilder.build())
             }
@@ -857,11 +915,18 @@ public final class EilinAPIClient {
 - **للمشغلات الأصلية (ExoPlayer / AVPlayer / media_kit)**: استخدم \`GET ${baseUrl}/watch/{id}?includeStreams=1\` أو \`GET ${baseUrl}/stream/{id}\`؛ وستحصل على \`bestDirectStream\` وجميع السيرفرات مع \`headers\` و \`playerBrand.watermarkLogoUrl\`.
 - **لتضمين مشغل أيلين الجاهز بشعاره وسيرفراته مباشرة داخل WebView**: افتح \`${origin}/?embed=1&id={id}\` (موجود داخل حقل \`embedPlayerUrl\` في كل حلقة وفيلم).
 
-## 4. ملفات الربط الجاهزة للتحميل (v2.0)
+## 4. سيرفر المزامنة الصامت المدمج للأندرويد (\`/api/android/*\`)
+- \`GET ${origin}/api/android/silent-sync?since={revision}\` — يرجع \`changed: false\` عند عدم وجود تحديثات، أو يرسل الكتالوج الكامل (مع \`customSections\` الخالية من التكرار والشعارات) فور تغير المحتوى.
+- \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت.
+- \`GET ${origin}/api/android/stream-bundle/{id}\` — يجلب تفاصيل الحلقة + كافة سيرفرات البث وترويسات التشغيل في طلب واحد.
+- ملفات الأندرويد الجاهزة: \`EilinSilentSyncWorker.kt\` و \`eilin-android-config.json\` من تبويب سيرفر الأندرويد داخل لوحة التحكم.
+
+## 5. ملفات الربط الجاهزة للتحميل (v2.0)
 - ملف الإعدادات والروابط الشامل JSON: \`${baseUrl}/sdk/eilin-app-config.json\`
 - TypeScript / React Native: \`${baseUrl}/sdk/eilin-client.ts\`
 - Flutter / Dart: \`${baseUrl}/sdk/eilin_api_client.dart\`
 - Android / Android TV (Kotlin): \`${baseUrl}/sdk/EilinApiClient.kt\`
+- Android WorkManager Silent Sync Worker: \`${origin}/api/android/sdk/EilinSilentSyncWorker.kt\`
 - iOS / tvOS (Swift): \`${baseUrl}/sdk/EilinAPIClient.swift\`
 `,
   };

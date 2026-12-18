@@ -5,29 +5,36 @@ import {
   ArrowUp,
   Check,
   Code2,
+  Copy,
   Download,
   Eye,
   EyeOff,
   Film,
+  Globe,
   KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
   Plus,
+  Radio,
   RefreshCw,
   Save,
   Search,
   Server,
   Settings,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
   AdminSnapshot,
+  AndroidBridgeSettings,
   CustomEpisodeEntry,
   CustomMediaEntry,
   CustomServerEntry,
+  ExternalSourceConfig,
+  ExternalSourceSection,
   MediaItem,
   MediaType,
   ResolvedStream,
@@ -42,7 +49,15 @@ interface AdminDashboardProps {
   onCatalogMutated?: () => void;
 }
 
-type AdminTab = 'overview' | 'settings' | 'catalog' | 'servers' | 'integration' | 'security';
+type AdminTab =
+  | 'overview'
+  | 'settings'
+  | 'catalog'
+  | 'sources'
+  | 'servers'
+  | 'android'
+  | 'integration'
+  | 'security';
 
 interface DashboardResponse {
   ok: boolean;
@@ -143,6 +158,30 @@ export function AdminDashboard({
   const [newUserInput, setNewUserInput] = useState('');
   const [newPassInput, setNewPassInput] = useState('');
 
+  // External Sources State
+  const [sourceInspectUrl, setSourceInspectUrl] = useState('');
+  const [inspectingSource, setInspectingSource] = useState(false);
+  const [inspectedSource, setInspectedSource] = useState<{
+    name: string;
+    baseUrl: string;
+    sections: ExternalSourceSection[];
+    previewItems: MediaItem[];
+  } | null>(null);
+  const [savingSource, setSavingSource] = useState(false);
+
+  // Android Silent Bridge State
+  const [androidDraft, setAndroidDraft] = useState<AndroidBridgeSettings | null>(null);
+  const [savingAndroid, setSavingAndroid] = useState(false);
+  const [generatedAndroidToken, setGeneratedAndroidToken] = useState<string | null>(null);
+  const [androidTestPreview, setAndroidTestPreview] = useState<{
+    revision: number;
+    latestCount: number;
+    moviesCount: number;
+    seriesCount: number;
+    customSectionsCount: number;
+  } | null>(null);
+  const [testingAndroidSync, setTestingAndroidSync] = useState(false);
+
   const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({kind, text});
     window.setTimeout(() => {
@@ -162,6 +201,7 @@ export function AdminDashboard({
       if (data.ok) {
         setDashboard(data);
         setSettingsDraft(data.snapshot.settings);
+        setAndroidDraft(data.snapshot.androidBridge);
       }
     } catch {
       showToast('err', 'تعذر تحميل بيانات لوحة التحكم');
@@ -518,6 +558,180 @@ export function AdminDashboard({
     }
   };
 
+  const handleInspectExternalSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sourceInspectUrl.trim()) return;
+    setInspectingSource(true);
+    setInspectedSource(null);
+    try {
+      const res = await fetch('/api/admin/sources/inspect', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify({baseUrl: sourceInspectUrl.trim()}),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setInspectedSource({
+          name: data.name,
+          baseUrl: data.baseUrl,
+          sections: data.sections || [],
+          previewItems: data.previewItems || [],
+        });
+        showToast('ok', `تم فحص ${data.name} واستخراج ${(data.sections || []).length} أقسام`);
+      } else {
+        showToast('err', data.error || 'تعذر فحص الرابط');
+      }
+    } catch {
+      showToast('err', 'تعذر الاتصال بخدمة فحص المصادر');
+    } finally {
+      setInspectingSource(false);
+    }
+  };
+
+  const handleSaveInspectedSource = async () => {
+    if (!inspectedSource) return;
+    setSavingSource(true);
+    try {
+      const res = await fetch('/api/admin/sources', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify({
+          name: inspectedSource.name,
+          baseUrl: inspectedSource.baseUrl,
+          enabled: true,
+          autoSync: true,
+          sections: inspectedSource.sections,
+          syncNow: true,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setInspectedSource(null);
+        setSourceInspectUrl('');
+        showToast('ok', 'تم اعتماد المصدر وجلب الأقسام مع منع التكرار');
+        await loadDashboard();
+        onCatalogMutated?.();
+      } else {
+        showToast('err', data.error || 'تعذر حفظ المصدر');
+      }
+    } catch {
+      showToast('err', 'حدث خطأ أثناء حفظ المصدر');
+    } finally {
+      setSavingSource(false);
+    }
+  };
+
+  const handleToggleExternalSource = async (src: ExternalSourceConfig) => {
+    try {
+      const res = await fetch('/api/admin/sources', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify({...src, enabled: !src.enabled, syncNow: true}),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast('ok', !src.enabled ? 'تم تفعيل المصدر الخارجي' : 'تم إيقاف المصدر الخارجي');
+        await loadDashboard();
+        onCatalogMutated?.();
+      }
+    } catch {
+      showToast('err', 'تعذر تحديث حالة المصدر');
+    }
+  };
+
+  const handleDeleteExternalSource = async (id: string) => {
+    try {
+      const res = await fetch(`/api/admin/sources/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      if ((await res.json()).ok) {
+        showToast('ok', 'تم حذف المصدر وأقسامه المستوردة');
+        await loadDashboard();
+        onCatalogMutated?.();
+      }
+    } catch {
+      showToast('err', 'تعذر حذف المصدر');
+    }
+  };
+
+  const handleSaveAndroidBridge = async (override?: AndroidBridgeSettings) => {
+    const payload = override || androidDraft;
+    if (!payload) return;
+    setSavingAndroid(true);
+    try {
+      const res = await fetch('/api/admin/android-bridge', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setAndroidDraft(data.androidBridge);
+        showToast('ok', 'تم حفظ إعدادات سيرفر الأندرويد الصامت');
+        await loadDashboard();
+      } else {
+        showToast('err', data.error || 'تعذر حفظ إعدادات السيرفر');
+      }
+    } catch {
+      showToast('err', 'حدث خطأ أثناء حفظ إعدادات الأندرويد');
+    } finally {
+      setSavingAndroid(false);
+    }
+  };
+
+  const handleRotateAndroidToken = async () => {
+    try {
+      const res = await fetch('/api/admin/android-bridge/rotate-token', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setGeneratedAndroidToken(data.token);
+        setAndroidDraft(data.androidBridge);
+        showToast('ok', 'تم توليد مفتاح ربط جديد — احفظه في تطبيق الأندرويد الآن');
+        await loadDashboard();
+      } else {
+        showToast('err', 'تعذر توليد مفتاح الربط');
+      }
+    } catch {
+      showToast('err', 'تعذر توليد مفتاح الربط');
+    }
+  };
+
+  const handleTestAndroidSilentSync = async () => {
+    setTestingAndroidSync(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (generatedAndroidToken) {
+        headers['X-Android-Key'] = generatedAndroidToken;
+      }
+      const res = await fetch('/api/android/silent-sync?refresh=1', {headers});
+      const data = await res.json();
+      if (data.ok && data.catalog) {
+        setAndroidTestPreview({
+          revision: data.revision,
+          latestCount: (data.catalog.latestEpisodes || []).length,
+          moviesCount: (data.catalog.movies || []).length,
+          seriesCount: (data.catalog.series || []).length,
+          customSectionsCount: (data.catalog.customSections || []).length,
+        });
+        showToast('ok', 'سيرفر الأندرويد الصامت استجاب بنجاح');
+      } else {
+        showToast('err', data.error || 'تعذر اختبار المزامنة (تأكد من تمرير مفتاح الربط)');
+      }
+    } catch {
+      showToast('err', 'تعذر الاتصال بسيرفر الأندرويد');
+    } finally {
+      setTestingAndroidSync(false);
+    }
+  };
+
   if (sessionLoading) {
     return (
       <div className="min-h-dvh bg-[#07080D] flex items-center justify-center">
@@ -629,8 +843,10 @@ export function AdminDashboard({
     {id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard},
     {id: 'settings', label: 'المنصة والانترو', icon: Settings},
     {id: 'catalog', label: 'المختارات والمحتوى', icon: Film},
+    {id: 'sources', label: 'المصادر الخارجية', icon: Globe},
     {id: 'servers', label: 'السيرفرات والبث', icon: Server},
-    {id: 'integration', label: 'ربط التطبيق و SDK', icon: Code2},
+    {id: 'android', label: 'سيرفر الأندرويد الصامت', icon: Smartphone},
+    {id: 'integration', label: 'ربط التطبيق و API', icon: Code2},
     {id: 'security', label: 'الحساب والأمان', icon: KeyRound},
   ];
 
@@ -1273,6 +1489,230 @@ export function AdminDashboard({
                 </div>
               )}
 
+              {/* TAB 3.5: EXTERNAL MULTI-SOURCE IMPORTER WITH DEDUPLICATION */}
+              {activeTab === 'sources' && (
+                <div className="space-y-6 animate-view-enter">
+                  <div className="border-b border-white/[0.07] pb-4 space-y-1">
+                    <h1 className="text-xl sm:text-2xl font-bold text-white">
+                      إدارة المصادر الخارجية واستيراد الأقسام
+                    </h1>
+                    <p className="text-xs sm:text-sm text-zinc-400">
+                      أضف رابط أي موقع أو مصدر إضافي، واستخرج أقسامه تلقائياً مع منع جلب المسلسلات أو الأفلام المكررة نهائياً.
+                    </p>
+                  </div>
+
+                  {/* Source Inspector Form */}
+                  <form
+                    onSubmit={handleInspectExternalSource}
+                    className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4"
+                  >
+                    <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-amber-400" />
+                      <span>إضافة وفحص مصدر خارجي جديد</span>
+                    </h2>
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <input
+                        type="url"
+                        required
+                        dir="ltr"
+                        placeholder="https://example-cinema.com"
+                        value={sourceInspectUrl}
+                        onChange={(e) => setSourceInspectUrl(e.target.value)}
+                        className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white focus:border-amber-400 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={inspectingSource}
+                        className="btn-cinema-primary min-h-[44px] px-6 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {inspectingSource ? 'جاري فحص الموقع...' : 'فحص واستخراج الأقسام'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Discovered Sections & Preview */}
+                  {inspectedSource && (
+                    <div className="rounded-2xl bg-[#10121B] border border-amber-400/35 p-5 space-y-5 animate-view-enter">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+                        <div className="space-y-1">
+                          <label className="text-xs text-zinc-400 block">اسم المصدر في المنصة</label>
+                          <input
+                            type="text"
+                            value={inspectedSource.name}
+                            onChange={(e) =>
+                              setInspectedSource({...inspectedSource, name: e.target.value})
+                            }
+                            className="min-h-[38px] px-3 rounded-lg bg-[#07080D] border border-white/15 text-sm font-bold text-white"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingSource}
+                          onClick={handleSaveInspectedSource}
+                          className="btn-cinema-primary min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-emerald-500 to-teal-500 text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
+                        >
+                          {savingSource ? 'جاري الاستيراد...' : 'اعتماد وحفظ المصدر واستيراد الأقسام الآن'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs sm:text-sm font-bold text-amber-300">
+                          الأقسام المستخرجة ({inspectedSource.sections.length})
+                        </h3>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {inspectedSource.sections.map((sec, idx) => (
+                            <div
+                              key={sec.id}
+                              className="p-3 rounded-xl bg-[#07080D] border border-white/[0.07] flex items-center justify-between gap-2"
+                            >
+                              <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={sec.enabled}
+                                  onChange={(e) => {
+                                    const copy = [...inspectedSource.sections];
+                                    copy[idx] = {...sec, enabled: e.target.checked};
+                                    setInspectedSource({...inspectedSource, sections: copy});
+                                  }}
+                                  className="w-4 h-4 accent-amber-400 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs sm:text-sm font-bold text-white truncate">
+                                    {sec.title}
+                                  </p>
+                                  <p dir="ltr" className="text-[11px] text-zinc-500 truncate">
+                                    {sec.url}
+                                  </p>
+                                </div>
+                              </label>
+                              <select
+                                value={sec.targetType}
+                                onChange={(e) => {
+                                  const copy = [...inspectedSource.sections];
+                                  copy[idx] = {
+                                    ...sec,
+                                    targetType: e.target.value as ExternalSourceSection['targetType'],
+                                  };
+                                  setInspectedSource({...inspectedSource, sections: copy});
+                                }}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-[#10121B] border border-white/10 text-xs text-amber-300 shrink-0"
+                              >
+                                <option value="section">قسم مستقل بالرئيسية</option>
+                                <option value="series">دمج في المسلسلات</option>
+                                <option value="movies">دمج في الأفلام</option>
+                                <option value="latest">دمج في أحدث الحلقات</option>
+                              </select>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {inspectedSource.previewItems.length > 0 && (
+                        <div className="space-y-2">
+                          <p className="text-xs text-zinc-400">
+                            معاينة سريعة من محتوى المصدر ({inspectedSource.previewItems.length}):
+                          </p>
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                            {inspectedSource.previewItems.slice(0, 6).map((item) => (
+                              <div
+                                key={item.id}
+                                className="rounded-xl bg-[#07080D] border border-white/[0.06] overflow-hidden"
+                              >
+                                <img
+                                  src={item.poster}
+                                  alt={item.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full aspect-[2/3] object-cover"
+                                />
+                                <p className="p-1.5 text-[11px] text-zinc-200 line-clamp-1">
+                                  {item.title}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Registered External Sources List */}
+                  <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-sm sm:text-base font-bold text-white">
+                        المصادر المربوطة حالياً ({dashboard.snapshot.externalSources.length})
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={handleForceSync}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-amber-300 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>مزامنة ومنع التكرار الآن</span>
+                      </button>
+                    </div>
+
+                    {dashboard.snapshot.externalSources.length === 0 ? (
+                      <p className="text-xs sm:text-sm text-zinc-400">
+                        لم تتم إضافة مصادر خارجية بعد. أضف أي رابط موقع في الحقل أعلاه لاستيراد أقسامه دون تكرار.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {dashboard.snapshot.externalSources.map((src) => (
+                          <div
+                            key={src.id}
+                            className="p-4 rounded-xl bg-[#07080D] border border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-white">{src.name}</span>
+                                <span aria-hidden="true" className="text-zinc-600">
+                                  ·
+                                </span>
+                                <span dir="ltr" className="text-xs text-zinc-400 truncate">
+                                  {src.baseUrl}
+                                </span>
+                              </div>
+                              <p className="text-xs text-zinc-400 font-mono-nums">
+                                الأقسام المفعلة: {src.sections.filter((s) => s.enabled).length}
+                                {typeof src.lastImportedCount === 'number' && (
+                                  <>
+                                    {' '}
+                                    · آخر جلب: {src.lastImportedCount} جديد · تم تجنب{' '}
+                                    {src.lastSkippedDuplicates || 0} مكرر
+                                  </>
+                                )}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleExternalSource(src)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                                  src.enabled
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-zinc-500/15 text-zinc-400'
+                                }`}
+                              >
+                                {src.enabled ? 'مفعل' : 'متوقف'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExternalSource(src.id)}
+                                className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                                aria-label="حذف المصدر"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* TAB 4: SERVERS & PROBE */}
               {activeTab === 'servers' && settingsDraft && (
                 <div className="space-y-6 animate-view-enter">
@@ -1399,6 +1839,241 @@ export function AdminDashboard({
                           </div>
                         </div>
                       )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4.5: INTERNAL SILENT ANDROID SERVER BRIDGE */}
+              {activeTab === 'android' && androidDraft && (
+                <div className="space-y-6 animate-view-enter">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] pb-4">
+                    <div>
+                      <h1 className="text-xl sm:text-2xl font-bold text-white">
+                        سيرفر الإرسال الصامت لتطبيق الأندرويد
+                      </h1>
+                      <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+                        سيرفر داخلي مدمج لإرسال المسلسلات، الأفلام، الحلقات، الشعارات، وحزم البث بصمت لتطبيق الأندرويد.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingAndroid}
+                      onClick={() => handleSaveAndroidBridge()}
+                      className="btn-cinema-primary inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <Save className="w-4 h-4" />
+                      <span>{savingAndroid ? 'جاري الحفظ...' : 'حفظ إعدادات سيرفر الأندرويد'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {/* Bridge Config */}
+                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                        <Radio className="w-4 h-4" />
+                        <span>إعدادات الاتصال والمزامنة الصامتة</span>
+                      </h2>
+
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <span className="text-xs sm:text-sm text-zinc-200">
+                          تفعيل سيرفر المزامنة الصامت للأندرويد (/api/android)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={androidDraft.enabled}
+                          onChange={(e) =>
+                            setAndroidDraft({...androidDraft, enabled: e.target.checked})
+                          }
+                          className="w-5 h-5 accent-amber-400"
+                        />
+                      </label>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs text-zinc-400">معرف حزمة الأندرويد (Package Name)</label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={androidDraft.packageName}
+                          onChange={(e) =>
+                            setAndroidDraft({...androidDraft, packageName: e.target.value})
+                          }
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs text-zinc-400">الحد الأدنى لإصدار التطبيق</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={androidDraft.minVersionCode}
+                            onChange={(e) =>
+                              setAndroidDraft({
+                                ...androidDraft,
+                                minVersionCode: Number(e.target.value) || 1,
+                              })
+                            }
+                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono-nums"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs text-zinc-400">دورة المزامنة الصامتة (دقائق)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={60}
+                            value={androidDraft.silentSyncIntervalMinutes}
+                            onChange={(e) =>
+                              setAndroidDraft({
+                                ...androidDraft,
+                                silentSyncIntervalMinutes: Number(e.target.value) || 2,
+                              })
+                            }
+                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs text-zinc-400">رسالة المزامنة الصامتة بالتطبيق</label>
+                        <input
+                          type="text"
+                          value={androidDraft.otaBanner || ''}
+                          onChange={(e) =>
+                            setAndroidDraft({...androidDraft, otaBanner: e.target.value})
+                          }
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Token Security & Live Test */}
+                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>أمان مفتاح الربط واختبار البث الصامت</span>
+                      </h2>
+
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <span className="text-xs sm:text-sm text-zinc-200">
+                          حماية سيرفر الأندرويد بمفتاح ربط (X-Android-Key)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={androidDraft.requireToken}
+                          onChange={(e) =>
+                            setAndroidDraft({...androidDraft, requireToken: e.target.checked})
+                          }
+                          className="w-5 h-5 accent-amber-400"
+                        />
+                      </label>
+
+                      <div className="p-3.5 rounded-xl bg-[#07080D] border border-white/[0.07] space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-zinc-400">حالة مفتاح الربط:</span>
+                          <span className="font-mono text-emerald-300">
+                            {androidDraft.hasToken
+                              ? `مفعل (${androidDraft.tokenPreview || 'محفوظ بصيغة مشفرة'})`
+                              : 'لم يتم التوليد بعد'}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleRotateAndroidToken}
+                          className="w-full min-h-[40px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-bold text-amber-200 cursor-pointer"
+                        >
+                          توليد / تجديد مفتاح الربط للأندرويد
+                        </button>
+
+                        {generatedAndroidToken && (
+                          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+                            <p className="text-[11px] font-bold text-emerald-300">
+                              انسخ المفتاح الآن — يظهر مرة واحدة فقط لحمايتك:
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <code dir="ltr" className="text-xs text-white font-mono break-all flex-1">
+                                {generatedAndroidToken}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(generatedAndroidToken);
+                                  showToast('ok', 'تم نسخ مفتاح الربط');
+                                }}
+                                className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white shrink-0 cursor-pointer"
+                                aria-label="نسخ المفتاح"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-2.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={testingAndroidSync}
+                          onClick={handleTestAndroidSilentSync}
+                          className="w-full min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {testingAndroidSync ? 'جاري اختبار المزامنة...' : 'اختبار إرسال المحتوى الصامت الآن'}
+                        </button>
+
+                        {androidTestPreview && (
+                          <div className="p-3 rounded-xl bg-[#07080D] border border-emerald-500/30 text-xs text-zinc-300 font-mono-nums flex flex-wrap gap-3">
+                            <span>الإصدار: {androidTestPreview.revision}</span>
+                            <span>· حلقات: {androidTestPreview.latestCount}</span>
+                            <span>· أفلام: {androidTestPreview.moviesCount}</span>
+                            <span>· مسلسلات: {androidTestPreview.seriesCount}</span>
+                            <span>· أقسام مستوردة: {androidTestPreview.customSectionsCount}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Direct Android Project Files Download */}
+                  <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                    <h2 className="text-sm sm:text-base font-bold text-white">
+                      ملفات ربط الأندرويد الجاهزة والمحدثة تلقائياً
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {[
+                        {
+                          title: 'EilinSilentSyncWorker.kt',
+                          desc: 'مزامنة خلفية صامتة مع WorkManager',
+                          href: `${origin}/api/android/sdk/EilinSilentSyncWorker.kt?download=1`,
+                        },
+                        {
+                          title: 'EilinApiClient.kt',
+                          desc: 'عميل Retrofit + حزم البث والأقسام المخصصة',
+                          href: `${origin}/api/v2/sdk/EilinApiClient.kt?download=1`,
+                        },
+                        {
+                          title: 'eilin-android-config.json',
+                          desc: 'إعدادات السيرفر، الشعارات، والمشغل بصيغة JSON',
+                          href: `${origin}/api/android/sdk/eilin-android-config.json?download=1`,
+                        },
+                      ].map((f) => (
+                        <a
+                          key={f.title}
+                          href={f.href}
+                          download={f.title}
+                          className="p-4 rounded-xl bg-[#07080D] border border-white/[0.07] hover:border-amber-400/50 transition-all flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p dir="ltr" className="text-xs sm:text-sm font-bold text-amber-300 truncate">
+                              {f.title}
+                            </p>
+                            <p className="text-xs text-zinc-400 mt-1">{f.desc}</p>
+                          </div>
+                          <Download className="w-4 h-4 text-zinc-300 shrink-0" />
+                        </a>
+                      ))}
                     </div>
                   </div>
                 </div>

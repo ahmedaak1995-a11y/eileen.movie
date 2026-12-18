@@ -46,9 +46,9 @@ export function MediaCard({item, onSelect, index = 0}: MediaCardProps) {
       onMouseLeave={resetTilt}
       style={{
         transform: `perspective(800px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-        animationDelay: `${Math.min(index * 35, 280)}ms`,
+        animationDelay: `${Math.min(index * 36, 320)}ms`,
       }}
-      className="tv-focusable group relative flex flex-col text-right rounded-2xl bg-[#10121B] border border-white/[0.06] overflow-hidden transition-transform duration-200 ease-out hover:border-amber-400/40 focus-visible:border-amber-400 cursor-pointer w-full"
+      className="tv-focusable animate-card-drop group relative flex flex-col text-right rounded-2xl bg-[#10121B] border border-white/[0.06] overflow-hidden transition-all duration-200 ease-out hover:border-amber-400/45 hover:shadow-[0_18px_38px_-14px_rgba(251,146,60,0.28)] active:scale-[0.97] focus-visible:border-amber-400 cursor-pointer w-full"
     >
       {/* Poster Container */}
       <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#161925]">
@@ -85,7 +85,7 @@ export function MediaCard({item, onSelect, index = 0}: MediaCardProps) {
           }}
         />
 
-        {/* Episode Number Indicator (Clean editorial corner mark, zero pill clutter) */}
+        {/* Episode Number Indicator */}
         {item.episodeNumber && (
           <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur-md border border-white/10 text-xs font-semibold text-amber-300 font-mono-nums">
             ح {item.episodeNumber}
@@ -93,7 +93,7 @@ export function MediaCard({item, onSelect, index = 0}: MediaCardProps) {
         )}
 
         {/* Center Play Affordance on Hover/Focus */}
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-200">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100 transition-all duration-200 ease-out">
           <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-rose-600 to-amber-500 text-white flex items-center justify-center shadow-[0_10px_30px_rgba(244,63,94,0.55)]">
             <Play className="w-6 h-6 fill-current mr-[-2px]" />
           </div>
@@ -106,11 +106,13 @@ export function MediaCard({item, onSelect, index = 0}: MediaCardProps) {
           {item.title}
         </h3>
         <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-          <span>{typeLabel}</span>
-          {item.badge && (
+          <span className="truncate">{typeLabel}</span>
+          {(item.badge || item.sourceName) && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-rose-400 font-medium truncate">{item.badge}</span>
+              <span className="text-rose-400 font-medium truncate">
+                {item.badge || item.sourceName}
+              </span>
             </>
           )}
         </div>

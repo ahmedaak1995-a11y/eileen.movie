@@ -52,7 +52,7 @@ export function CarouselRow({
               type="button"
               onClick={() => scrollRow('prev')}
               aria-label="التمرير لليمين"
-              className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
+              className="tv-focusable btn-cinema-glass min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-amber-400/45 flex items-center justify-center cursor-pointer"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -60,7 +60,7 @@ export function CarouselRow({
               type="button"
               onClick={() => scrollRow('next')}
               aria-label="التمرير لليسار"
-              className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-amber-400/40 flex items-center justify-center transition-colors cursor-pointer"
+              className="tv-focusable btn-cinema-glass min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-amber-400/45 flex items-center justify-center cursor-pointer"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -70,7 +70,7 @@ export function CarouselRow({
             <button
               type="button"
               onClick={onViewAll}
-              className="tv-focusable min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-amber-300 hover:text-amber-200 hover:bg-white/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="tv-focusable btn-cinema-glass min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-amber-300 hover:text-amber-200 hover:bg-white/5 border border-transparent hover:border-white/10 whitespace-nowrap shrink-0 cursor-pointer"
             >
               عرض الكل
             </button>

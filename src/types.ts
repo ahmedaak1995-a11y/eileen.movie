@@ -13,6 +13,8 @@ export interface MediaItem {
   pickReason?: 'latest' | 'daily';
   description?: string;
   isCustom?: boolean;
+  sourceId?: string;
+  sourceName?: string;
 }
 
 export interface WatchServer {
@@ -61,12 +63,21 @@ export interface WatchDetail {
   prevEpisode?: MediaItem | null;
 }
 
+export interface CustomSectionCatalog {
+  id: string;
+  title: string;
+  subtitle?: string;
+  sourceName?: string;
+  items: MediaItem[];
+}
+
 export interface HomeCatalog {
   featured: MediaItem[];
   latestEpisodes: MediaItem[];
   movies: MediaItem[];
   allSeries: MediaItem[];
   completedSeries: MediaItem[];
+  customSections?: CustomSectionCatalog[];
   fetchedAt: number;
   dailyDate?: string;
 }
@@ -132,10 +143,46 @@ export interface CustomMediaEntry {
   updatedAt: number;
 }
 
+export interface ExternalSourceSection {
+  id: string;
+  title: string;
+  url: string;
+  targetType: 'latest' | 'series' | 'movies' | 'section';
+  enabled: boolean;
+  previewCount?: number;
+}
+
+export interface ExternalSourceConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+  autoSync: boolean;
+  sections: ExternalSourceSection[];
+  lastSyncedAt?: number;
+  lastImportedCount?: number;
+  lastSkippedDuplicates?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AndroidBridgeSettings {
+  enabled: boolean;
+  packageName: string;
+  minVersionCode: number;
+  silentSyncIntervalMinutes: number;
+  requireToken: boolean;
+  hasToken: boolean;
+  tokenPreview?: string;
+  otaBanner?: string;
+}
+
 export interface AdminSnapshot {
   settings: SiteSettings;
   curatedOverrides: MediaItem[];
   hiddenUrls: string[];
   customMedia: CustomMediaEntry[];
+  externalSources: ExternalSourceConfig[];
+  androidBridge: AndroidBridgeSettings;
   updatedAt: number;
 }
