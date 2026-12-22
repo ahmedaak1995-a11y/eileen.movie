@@ -23,6 +23,8 @@ export interface AndroidBridgeDeps {
   getSiteSettings: () => SiteSettings;
   getAndroidBridgeSettings: () => AndroidBridgeSettings;
   verifyAndroidBridgeToken: (token: string) => boolean;
+  verifyPermanentApiKey: (token: string) => boolean;
+  onLiveClientChange?: (delta: 1 | -1) => void;
   getPlatformRevision: () => number;
   subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
 }
@@ -136,16 +138,14 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
 
   router.use((req, res, next) => {
     const bridge = deps.getAndroidBridgeSettings();
-    const globalApiKey = (process.env.EILIN_API_KEY || '').trim();
-    const authRequired = bridge.requireToken || globalApiKey.length > 0;
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
 
-    res.setHeader('X-Eilin-Android-Bridge', '2.0');
+    res.setHeader('X-Eilin-Android-Bridge', '3.0');
+    res.setHeader('X-Eilin-Auth-Mode', 'permanent-x-api-key');
 
-    if (!authRequired) {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-    } else if (reqOrigin && reqOrigin === hostOrigin) {
+    // Only reflect same-origin when key-based auth is active (never wildcard on authenticated routes)
+    if (reqOrigin && reqOrigin === hostOrigin) {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
     }
@@ -153,7 +153,7 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Accept, X-Android-Key, X-API-Key, Authorization, If-None-Match',
+      'Content-Type, Accept, X-API-Key, X-Android-Key, Authorization, If-None-Match',
     );
 
     if (req.method === 'OPTIONS') return res.status(204).end();
@@ -173,61 +173,63 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
   router.get('/status', (req, res) => {
     const origin = sanitizeOrigin(req);
     const bridge = deps.getAndroidBridgeSettings();
-    res.json({
-      ok: true,
-      enabled: bridge.enabled,
-      packageName: bridge.packageName,
-      revision: deps.getPlatformRevision(),
-      silentSyncIntervalMinutes: bridge.silentSyncIntervalMinutes,
-      requireToken: bridge.requireToken || Boolean((process.env.EILIN_API_KEY || '').trim()),
-      endpoints: {
-        manifest: `${origin}/api/android/manifest`,
-        silentSync: `${origin}/api/android/silent-sync`,
-        liveSse: `${origin}/api/android/live`,
-        streamBundle: `${origin}/api/android/stream-bundle/{id}`,
-        series: `${origin}/api/android/series/{id}`,
-      },
+      res.json({
+        ok: true,
+        enabled: bridge.enabled,
+        packageName: bridge.packageName,
+        revision: deps.getPlatformRevision(),
+        silentSyncIntervalMinutes: bridge.silentSyncIntervalMinutes,
+        requireToken: true,
+        authHeader: 'X-API-Key',
+        permanentKeyActive: true,
+        endpoints: {
+          manifest: `${origin}/api/android/manifest`,
+          silentSync: `${origin}/api/android/silent-sync`,
+          liveSse: `${origin}/api/android/live`,
+          streamBundle: `${origin}/api/android/stream-bundle/{id}`,
+          series: `${origin}/api/android/series/{id}`,
+        },
+      });
     });
-  });
 
-  // Downloadable Android project files (also accessible inside /eileen)
-  router.get('/sdk/:file', (req, res) => {
-    const origin = sanitizeOrigin(req);
-    const file = String(req.params.file || '').trim();
-    const bridge = deps.getAndroidBridgeSettings();
-    const settings = deps.getSiteSettings();
-    const authNeeded = bridge.requireToken || Boolean((process.env.EILIN_API_KEY || '').trim());
+    // Downloadable Android project files (also accessible inside /eileen)
+    router.get('/sdk/:file', (req, res) => {
+      const origin = sanitizeOrigin(req);
+      const file = String(req.params.file || '').trim();
+      const bridge = deps.getAndroidBridgeSettings();
+      const settings = deps.getSiteSettings();
 
-    if (file === 'eilin-android-config.json') {
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      if (req.query.download === '1') {
-        res.setHeader('Content-Disposition', 'attachment; filename="eilin-android-config.json"');
-      }
-      return res.send(
-        JSON.stringify(
-          {
-            packageName: bridge.packageName,
-            siteName: settings.siteName,
-            baseUrl: `${origin}/api/android/`,
-            apiV2BaseUrl: `${origin}/api/v2/`,
-            silentSyncUrl: `${origin}/api/android/silent-sync`,
-            liveSseUrl: `${origin}/api/android/live`,
-            manifestUrl: `${origin}/api/android/manifest`,
-            embedPlayerTemplate: `${origin}/?embed=1&id={id}`,
-            silentSyncIntervalMinutes: bridge.silentSyncIntervalMinutes,
-            authRequired: authNeeded,
-            authHeader: 'X-Android-Key',
-            assets: {
-              logoUrl: `${origin}/assets/eilin-logo-cutout.png`,
-              icon512Url: `${origin}/assets/eilin-icon-512.png`,
-              splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
+      if (file === 'eilin-android-config.json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        if (req.query.download === '1') {
+          res.setHeader('Content-Disposition', 'attachment; filename="eilin-android-config.json"');
+        }
+        return res.send(
+          JSON.stringify(
+            {
+              packageName: bridge.packageName,
+              siteName: settings.siteName,
+              baseUrl: `${origin}/api/android/`,
+              apiV2BaseUrl: `${origin}/api/v2/`,
+              silentSyncUrl: `${origin}/api/android/silent-sync`,
+              liveSseUrl: `${origin}/api/android/live`,
+              manifestUrl: `${origin}/api/android/manifest`,
+              embedPlayerTemplate: `${origin}/?embed=1&id={id}`,
+              silentSyncIntervalMinutes: bridge.silentSyncIntervalMinutes,
+              authRequired: true,
+              authHeader: 'X-API-Key',
+              permanentKeyNote: 'Paste your permanent X-API-Key from /eileen admin dashboard once.',
+              assets: {
+                logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+                icon512Url: `${origin}/assets/eilin-icon-512.png`,
+                splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
+              },
             },
-          },
-          null,
-          2,
-        ),
-      );
-    }
+            null,
+            2,
+          ),
+        );
+      }
 
     if (file === 'EilinSilentSyncWorker.kt') {
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -273,7 +275,7 @@ class EilinSilentSyncWorker(
         val url = "${origin}/api/android/silent-sync?since=\$lastRev"
         val reqBuilder = Request.Builder().url(url).header("Accept", "application/json")
         if (!androidKey.isNullOrBlank()) {
-            reqBuilder.header("X-Android-Key", androidKey)
+            reqBuilder.header("X-API-Key", androidKey)
         }
 
         return try {
@@ -315,6 +317,54 @@ class EilinSilentSyncWorker(
                 req
             )
         }
+
+        /**
+         * Opens a persistent real-time SSE stream to receive instant push updates
+         * whenever new episodes, movies, sources, or settings change on Eilin.
+         */
+        fun startRealtimeListener(
+            permanentApiKey: String,
+            onSyncEvent: (revision: Long, reason: String) -> Unit
+        ): okhttp3.Call {
+            val sseClient = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+
+            val request = Request.Builder()
+                .url("${origin}/api/android/live")
+                .header("Accept", "text/event-stream")
+                .header("X-API-Key", permanentApiKey)
+                .build()
+
+            val call = sseClient.newCall(request)
+            Thread {
+                try {
+                    call.execute().use { response ->
+                        val source = response.body?.source() ?: return@use
+                        var currentEvent = ""
+                        while (!source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (line.startsWith("event:")) {
+                                currentEvent = line.removePrefix("event:").trim()
+                            } else if (line.startsWith("data:") && (currentEvent == "sync" || currentEvent == "ready")) {
+                                val data = line.removePrefix("data:").trim()
+                                try {
+                                    val obj = JSONObject(data)
+                                    val rev = obj.optLong("revision", 0L)
+                                    val reason = obj.optString("reason", currentEvent)
+                                    onSyncEvent(rev, reason)
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Caller can reconnect on backoff
+                }
+            }.start()
+            return call
+        }
     }
 }
 `);
@@ -323,28 +373,24 @@ class EilinSilentSyncWorker(
     return res.status(404).json({ok: false, error: 'Android SDK file not found'});
   });
 
-  // Token guard when Android pairing token or EILIN_API_KEY is enabled
+  // Permanent single X-API-Key guard for all Android Bridge data endpoints
   router.use((req, res, next) => {
-    const bridge = deps.getAndroidBridgeSettings();
-    const globalApiKey = (process.env.EILIN_API_KEY || '').trim();
-    if (!bridge.requireToken && !globalApiKey) return next();
-
-    const headerAndroid = String(req.get('x-android-key') || '').trim();
     const headerApi = String(req.get('x-api-key') || '').trim();
+    const headerAndroid = String(req.get('x-android-key') || '').trim();
     const authHeader = String(req.get('authorization') || '').trim();
     const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-    const queryToken = String(req.query.token || req.query.api_key || '').trim();
-    const provided = headerAndroid || headerApi || bearer || queryToken;
+    const queryToken = String(req.query.api_key || req.query.token || '').trim();
+    const provided = headerApi || headerAndroid || bearer || queryToken;
 
-    const validAndroid =
-      bridge.hasToken && provided ? deps.verifyAndroidBridgeToken(provided) : false;
-    const validGlobal =
-      globalApiKey && provided ? safeEqualKey(provided, globalApiKey) : false;
+    const validPermanent = provided ? deps.verifyPermanentApiKey(provided) : false;
+    const validLegacy = provided ? deps.verifyAndroidBridgeToken(provided) : false;
+    const globalApiKey = (process.env.EILIN_API_KEY || '').trim();
+    const validGlobal = globalApiKey && provided ? safeEqualKey(provided, globalApiKey) : false;
 
-    if (!validAndroid && !validGlobal) {
+    if (!validPermanent && !validLegacy && !validGlobal) {
       return res.status(401).json({
         ok: false,
-        error: 'مفتاح الربط للأندرويد غير صالح أو مفقود (X-Android-Key)',
+        error: 'مفتاح X-API-Key الدائم غير صالح أو مفقود. انسخه من لوحة التحكم /eileen.',
       });
     }
     next();
@@ -363,8 +409,8 @@ class EilinSilentSyncWorker(
       branding: {
         siteName: settings.siteName,
         tagline: settings.tagline,
-        logoUrl: `${origin}/assets/eilin-logo-cutout.png`,
-        watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+        logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
@@ -373,14 +419,14 @@ class EilinSilentSyncWorker(
         autoPlayNextEpisode: settings.autoPlayNextEpisode,
         showWatermark: settings.showPlayerWatermark,
         watermarkPosition: settings.watermarkPosition,
-        watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
         embedUrlTemplate: `${origin}/?embed=1&id={id}`,
       },
       theme: {
-        background: '#07080D',
-        surface: '#10121B',
-        accentAmber: '#FB923C',
-        accentRose: '#F43F5E',
+        background: '#050304',
+        surface: '#12080A',
+        accentCrimson: '#E50914',
+        accentRed: '#FF1E2D',
       },
     };
   }
@@ -441,7 +487,7 @@ class EilinSilentSyncWorker(
     }
   });
 
-  // Live SSE Silent Push Stream for Android
+  // Live SSE Real-Time Push Stream for Android (instant sync notification whenever anything changes)
   router.get('/live', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -449,27 +495,60 @@ class EilinSilentSyncWorker(
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    const origin = sanitizeOrigin(req);
+    const includeSnapshot = req.query.includeData === '1' || req.query.withCatalog === '1';
+    deps.onLiveClientChange?.(1);
+
     const push = (evName: string, payload: unknown) => {
-      res.write(`event: ${evName}\ndata: ${JSON.stringify(payload)}\n\n`);
+      try {
+        res.write(`event: ${evName}\ndata: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        // Closed socket
+      }
     };
 
     push('ready', {
       ok: true,
       revision: deps.getPlatformRevision(),
       timestamp: Date.now(),
+      syncUrl: `${origin}/api/android/silent-sync`,
     });
 
     const unsub = deps.subscribePlatformUpdates((ev) => {
-      push('sync', ev);
+      if (!includeSnapshot) {
+        push('sync', {...ev, syncUrl: `${origin}/api/android/silent-sync`});
+        return;
+      }
+      void deps
+        .loadHomeCatalog(false)
+        .then((catalog) => {
+          push('sync', {
+            ...ev,
+            catalog: {
+              featured: catalog.featured.slice(0, 12).map((i) => formatAndroidItem(i, origin)),
+              latestEpisodes: catalog.latestEpisodes.slice(0, 24).map((i) => formatAndroidItem(i, origin)),
+              movies: catalog.movies.slice(0, 24).map((i) => formatAndroidItem(i, origin)),
+              series: catalog.allSeries.slice(0, 24).map((i) => formatAndroidItem(i, origin)),
+            },
+          });
+        })
+        .catch(() => {
+          push('sync', ev);
+        });
     });
 
     const ping = setInterval(() => {
-      res.write(`: ping ${Date.now()}\n\n`);
-    }, 25000);
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        // Closed socket
+      }
+    }, 20000);
 
     req.on('close', () => {
       clearInterval(ping);
       unsub();
+      deps.onLiveClientChange?.(-1);
       res.end();
     });
   });
@@ -543,7 +622,7 @@ class EilinSilentSyncWorker(
           episodes: detail.episodes.map((ep) => formatAndroidItem(ep, origin)),
           embedPlayerUrl: `${origin}/?embed=1&id=${encodeURIComponent(Buffer.from(detail.url).toString('base64url'))}`,
           playerBrand: {
-            watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+            watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
             showWatermark: settings.showPlayerWatermark,
             watermarkPosition: settings.watermarkPosition,
             autoPlayNextEpisode: settings.autoPlayNextEpisode,

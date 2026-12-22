@@ -28,12 +28,18 @@ import {
   customEntryToMediaItem,
   customEntryUrl,
   customEpisodeUrl,
+  decrementLiveAndroidClients,
   deleteCustomMedia,
   deleteExternalSource,
+  ensurePermanentApiKey,
   getAdminSnapshot,
   getAndroidBridgeSettings,
+  getLiveAndroidClientsCount,
+  getPermanentApiKey,
+  getPermanentApiKeyMeta,
   getPlatformRevision,
   getSiteSettings,
+  incrementLiveAndroidClients,
   removeCuratedItem,
   reorderCuratedItems,
   rotateAndroidBridgeToken,
@@ -43,6 +49,7 @@ import {
   updateSiteSettings,
   upsertCustomMedia,
   upsertExternalSource,
+  verifyPermanentApiKey,
   verifyAndroidBridgeToken,
 } from './server/adminStore.ts';
 import {
@@ -1502,6 +1509,9 @@ async function createServer() {
   app.set('trust proxy', 1);
   app.use(express.json());
 
+  // Initialize the single permanent immutable X-API-Key once on server boot
+  ensurePermanentApiKey();
+
   // External Mobile & TV App Content API (v2 latest + v1 compatible alias)
   const contentApiRouter = createApiV1Router({
     isAllowedQesehUrl,
@@ -1513,6 +1523,7 @@ async function createServer() {
     resolveUnifiedStreams,
     getSiteSettings,
     getPlatformRevision,
+    verifyPermanentApiKey,
     subscribePlatformUpdates,
   });
   app.use('/api/v2', contentApiRouter);
@@ -1532,6 +1543,11 @@ async function createServer() {
       getSiteSettings,
       getAndroidBridgeSettings,
       verifyAndroidBridgeToken,
+      verifyPermanentApiKey,
+      onLiveClientChange: (delta) => {
+        if (delta > 0) incrementLiveAndroidClients();
+        else decrementLiveAndroidClients();
+      },
       getPlatformRevision,
       subscribePlatformUpdates,
     }),
@@ -1671,7 +1687,10 @@ async function createServer() {
         snapshot,
         catalogSummary,
         system: {
-          apiKeyProtected: Boolean((process.env.EILIN_API_KEY || '').trim()),
+          apiKeyProtected: true,
+          permanentApiKeyMeta: getPermanentApiKeyMeta(),
+          liveAndroidClients: getLiveAndroidClientsCount(),
+          platformRevision: getPlatformRevision(),
           cacheEntries: memoryCache.size,
           upstreamSource: BASE_URL,
           nodeVersion: process.version,
@@ -1793,7 +1812,42 @@ async function createServer() {
     res.json({ok: true, externalSources});
   });
 
-  // Internal Android Silent Server Settings & Pairing Token Control (Admin Only)
+  // Internal Android Silent Server Settings & Permanent Immutable X-API-Key (Admin Only)
+  app.get('/api/admin/permanent-key', requireAdminAuth, (_req, res) => {
+    const meta = getPermanentApiKeyMeta();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      apiKey: getPermanentApiKey(),
+      preview: meta.preview,
+      createdAt: meta.createdAt,
+      source: meta.source,
+      immutable: true,
+      liveAndroidClients: getLiveAndroidClientsCount(),
+      revision: getPlatformRevision(),
+    });
+  });
+
+  app.post('/api/admin/android-bridge/push-now', requireAdminAuth, async (_req, res) => {
+    try {
+      memoryCache.delete('home_catalog_v1');
+      await loadHomeCatalog(true).catch(() => null);
+      const event = bumpPlatformRevision('push');
+      res.json({
+        ok: true,
+        event,
+        liveAndroidClients: getLiveAndroidClientsCount(),
+      });
+    } catch {
+      const event = bumpPlatformRevision('push');
+      res.json({
+        ok: true,
+        event,
+        liveAndroidClients: getLiveAndroidClientsCount(),
+      });
+    }
+  });
+
   app.put('/api/admin/android-bridge', requireAdminAuth, (req, res) => {
     const androidBridge = updateAndroidBridgeSettings(req.body || {});
     res.json({ok: true, androidBridge});
@@ -2127,9 +2181,9 @@ async function createServer() {
       }
     };
 
-    // Warm immediately after boot, then auto-sync silently every 2 minutes
-    setTimeout(syncCatalogInBackground, 400);
-    setInterval(syncCatalogInBackground, 2 * 60 * 1000);
+    // Warm immediately after boot, then silently auto-sync upstream catalog every 30 seconds
+    setTimeout(syncCatalogInBackground, 350);
+    setInterval(syncCatalogInBackground, 30 * 1000);
   });
 }
 

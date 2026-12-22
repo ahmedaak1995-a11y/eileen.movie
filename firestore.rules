@@ -105,6 +105,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidWatchedEpisode(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'url', 'watched', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'url', 'seriesUrl', 'episodeNumber', 'watched', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == itemId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && isRequiredHttpsUrl(data.url, 600)
+        && (!('seriesUrl' in data) || isOptionalHttpUrl(data.seriesUrl, 600))
+        && (!('episodeNumber' in data) || (data.episodeNumber is string && data.episodeNumber.size() <= 32))
+        && data.watched is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidCuratedPick(data, pickId) {
       return data.keys().hasAll(['id', 'title', 'url', 'poster', 'type', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'title', 'url', 'poster', 'widePoster', 'type', 'badge', 'createdBy', 'createdAt', 'updatedAt'])
@@ -192,6 +210,33 @@ service cloud.firestore {
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
+
+      match /watched/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchedEpisode(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWatchedEpisode(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'seriesUrl',
+            'episodeNumber',
+            'watched',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
     }
 
     match /curated/{pickId} {
@@ -211,6 +256,19 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'poster', 'widePoster', 'badge', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(pickId);
+    }
+
+    match /config/{configId} {
+      allow get: if configId == 'site';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && configId == 'site'
+        && incoming().keys().hasAll(['siteName', 'updatedAt'])
+        && incoming().siteName is string
+        && incoming().siteName.size() >= 1
+        && incoming().siteName.size() <= 80
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     match /admins/{userId} {

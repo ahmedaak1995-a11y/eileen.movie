@@ -14,6 +14,7 @@ import type {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'admin-store.json');
+const MASTER_KEY_FILE = path.join(DATA_DIR, 'admin-session-secret.key');
 
 export const DEFAULT_SERVER_ORDER = [
   'arab hd',
@@ -30,17 +31,39 @@ export const DEFAULT_SERVER_ORDER = [
   'youtube',
 ];
 
+export const DEFAULT_LOGO_URL =
+  '/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png';
+
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteName: 'ايلين سينما',
+  siteName: 'ايلين',
   tagline: 'عالم الدراما والأفلام التركية',
+  logoUrl: DEFAULT_LOGO_URL,
   introEnabled: true,
-  introDurationMs: 2600,
+  introDurationMs: 3000,
   introSubtitle: 'عالم الدراما والأفلام التركية',
+  introEffect: 'crimson-burst',
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
   showPlayerWatermark: true,
   watermarkPosition: 'top-right',
-  syncIntervalMinutes: 2,
+  playerLogoEffect: 'glow-crimson-pulse',
+  playerLogoSpeed: 1,
+  playerLogoSize: 'md',
+  playerLogoOpacity: 0.95,
+  playerLogoFrame: 'rounded',
+  logoText: {
+    enabled: false,
+    text: 'ايلين',
+    effect: 'slide-left',
+    displayMode: 'repeat',
+    position: 'left',
+    durationSeconds: 5,
+    intervalSeconds: 12,
+    textColor: '#FFFFFF',
+    bgStyle: 'glass',
+    fontSize: 'sm',
+  },
+  syncIntervalMinutes: 1,
   disabledServers: [],
   serverOrder: DEFAULT_SERVER_ORDER,
   externalAppBanner: 'متصل بمنصة ايلين عبر السيرفر الصامت v2',
@@ -67,12 +90,26 @@ export interface PlatformUpdateEvent {
     | 'custom_media'
     | 'sources'
     | 'android_bridge'
-    | 'sync';
+    | 'sync'
+    | 'push';
   timestamp: number;
 }
 
 let platformRevision = Date.now();
 const updateListeners = new Set<(ev: PlatformUpdateEvent) => void>();
+let liveAndroidClients = 0;
+
+export function incrementLiveAndroidClients() {
+  liveAndroidClients += 1;
+}
+
+export function decrementLiveAndroidClients() {
+  liveAndroidClients = Math.max(0, liveAndroidClients - 1);
+}
+
+export function getLiveAndroidClientsCount(): number {
+  return liveAndroidClients;
+}
 
 export function getPlatformRevision(): number {
   return platformRevision;
@@ -108,6 +145,9 @@ export function subscribePlatformUpdates(
 
 interface StoredSnapshot extends AdminSnapshot {
   androidTokenHash?: string;
+  permanentApiKeyEncrypted?: string;
+  permanentApiKeyHash?: string;
+  permanentApiKeyCreatedAt?: number;
 }
 
 const DEFAULT_SNAPSHOT: StoredSnapshot = {
@@ -118,6 +158,9 @@ const DEFAULT_SNAPSHOT: StoredSnapshot = {
   externalSources: [],
   androidBridge: DEFAULT_ANDROID_BRIDGE,
   androidTokenHash: '',
+  permanentApiKeyEncrypted: '',
+  permanentApiKeyHash: '',
+  permanentApiKeyCreatedAt: 0,
   updatedAt: Date.now(),
 };
 
@@ -187,6 +230,11 @@ function readSnapshotFromDisk(): StoredSnapshot {
       settings: {
         ...DEFAULT_SITE_SETTINGS,
         ...(parsed.settings || {}),
+        siteName:
+          parsed.settings?.siteName === 'ايلين سينما' ||
+          parsed.settings?.siteName === 'أيلين سينما'
+            ? 'ايلين'
+            : parsed.settings?.siteName || DEFAULT_SITE_SETTINGS.siteName,
         disabledServers: Array.isArray(parsed.settings?.disabledServers)
           ? parsed.settings.disabledServers.map((s) => String(s).toLowerCase()).slice(0, 30)
           : [],
@@ -213,6 +261,11 @@ function readSnapshotFromDisk(): StoredSnapshot {
         hasToken: Boolean(parsed.androidTokenHash),
       },
       androidTokenHash: typeof parsed.androidTokenHash === 'string' ? parsed.androidTokenHash : '',
+      permanentApiKeyEncrypted:
+        typeof parsed.permanentApiKeyEncrypted === 'string' ? parsed.permanentApiKeyEncrypted : '',
+      permanentApiKeyHash:
+        typeof parsed.permanentApiKeyHash === 'string' ? parsed.permanentApiKeyHash : '',
+      permanentApiKeyCreatedAt: Number(parsed.permanentApiKeyCreatedAt) || 0,
       updatedAt: Number(parsed.updatedAt) || Date.now(),
     };
   } catch {
@@ -222,10 +275,50 @@ function readSnapshotFromDisk(): StoredSnapshot {
 
 let cachedSnapshot: StoredSnapshot = readSnapshotFromDisk();
 
-function persistSnapshot(
-  next: StoredSnapshot,
-  reason: PlatformUpdateEvent['reason'] = 'catalog',
-) {
+function getEncryptionKey(): Buffer {
+  const envSecret = (process.env.EILIN_SESSION_SECRET || '').trim();
+  let material = envSecret.length >= 16 ? envSecret : '';
+  if (!material) {
+    ensureDataDir();
+    if (fs.existsSync(MASTER_KEY_FILE)) {
+      const existing = fs.readFileSync(MASTER_KEY_FILE, 'utf8').trim();
+      if (existing.length >= 32) material = existing;
+    }
+    if (!material) {
+      material = crypto.randomBytes(48).toString('hex');
+      fs.writeFileSync(MASTER_KEY_FILE, material, {encoding: 'utf8', mode: 0o600});
+    }
+  }
+  return crypto.createHash('sha256').update(`eilin-perm-key-v1:${material}`, 'utf8').digest();
+}
+
+function encryptSecretValue(plain: string): string {
+  const key = getEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${enc.toString('base64url')}`;
+}
+
+function decryptSecretValue(payload: string): string | null {
+  try {
+    const parts = payload.split('.');
+    if (parts.length !== 3) return null;
+    const [ivB64, tagB64, encB64] = parts;
+    const key = getEncryptionKey();
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const enc = Buffer.from(encB64, 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function writeSnapshotQuietly(next: StoredSnapshot) {
   ensureDataDir();
   cachedSnapshot = {...next, updatedAt: Date.now()};
   const tmpPath = `${STORE_PATH}.tmp`;
@@ -234,16 +327,110 @@ function persistSnapshot(
     mode: 0o600,
   });
   fs.renameSync(tmpPath, STORE_PATH);
+}
+
+/**
+ * Ensures there is exactly ONE permanent, immutable master X-API-Key for Android & external clients.
+ * If EILIN_API_KEY is set in environment variables, it takes precedence.
+ * Otherwise, a cryptographically strong key is generated ONCE and stored AES-256-GCM encrypted.
+ */
+export function ensurePermanentApiKey(): {key: string; createdAt: number; preview: string} {
+  const envKey = (process.env.EILIN_API_KEY || '').trim();
+  if (envKey) {
+    const preview =
+      envKey.length > 14 ? `${envKey.slice(0, 8)}...${envKey.slice(-4)}` : 'env-key';
+    return {key: envKey, createdAt: cachedSnapshot.permanentApiKeyCreatedAt || Date.now(), preview};
+  }
+
+  if (cachedSnapshot.permanentApiKeyEncrypted && cachedSnapshot.permanentApiKeyHash) {
+    const existing = decryptSecretValue(cachedSnapshot.permanentApiKeyEncrypted);
+    if (existing) {
+      const preview = `${existing.slice(0, 12)}...${existing.slice(-4)}`;
+      return {
+        key: existing,
+        createdAt: cachedSnapshot.permanentApiKeyCreatedAt || cachedSnapshot.updatedAt,
+        preview,
+      };
+    }
+  }
+
+  const generated = `eilin_perm_${crypto.randomBytes(24).toString('base64url')}`;
+  const encrypted = encryptSecretValue(generated);
+  const hash = crypto.createHash('sha256').update(generated, 'utf8').digest('hex');
+  const now = Date.now();
+  const preview = `${generated.slice(0, 12)}...${generated.slice(-4)}`;
+
+  writeSnapshotQuietly({
+    ...cachedSnapshot,
+    permanentApiKeyEncrypted: encrypted,
+    permanentApiKeyHash: hash,
+    permanentApiKeyCreatedAt: now,
+    androidBridge: {
+      ...cachedSnapshot.androidBridge,
+      hasToken: true,
+      tokenPreview: preview,
+    },
+  });
+
+  return {key: generated, createdAt: now, preview};
+}
+
+export function getPermanentApiKey(): string {
+  return ensurePermanentApiKey().key;
+}
+
+export function getPermanentApiKeyMeta(): {preview: string; createdAt: number; source: 'env' | 'store'} {
+  const envKey = (process.env.EILIN_API_KEY || '').trim();
+  const info = ensurePermanentApiKey();
+  return {
+    preview: info.preview,
+    createdAt: info.createdAt,
+    source: envKey ? 'env' : 'store',
+  };
+}
+
+export function verifyPermanentApiKey(provided: string): boolean {
+  const clean = provided.trim();
+  if (!clean) return false;
+  const envKey = (process.env.EILIN_API_KEY || '').trim();
+  const providedHash = crypto.createHash('sha256').update(clean, 'utf8').digest();
+
+  if (envKey) {
+    const envHash = crypto.createHash('sha256').update(envKey, 'utf8').digest();
+    if (crypto.timingSafeEqual(providedHash, envHash)) return true;
+  }
+
+  ensurePermanentApiKey();
+  const storedHex = cachedSnapshot.permanentApiKeyHash;
+  if (!storedHex) return false;
+  const expectedBuf = Buffer.from(storedHex, 'hex');
+  if (providedHash.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(providedHash, expectedBuf);
+}
+
+function persistSnapshot(
+  next: StoredSnapshot,
+  reason: PlatformUpdateEvent['reason'] = 'catalog',
+) {
+  writeSnapshotQuietly(next);
   bumpPlatformRevision(reason);
 }
 
 export function getAdminSnapshot(): AdminSnapshot {
-  const {androidTokenHash: _hiddenHash, ...publicSnapshot} = cachedSnapshot;
+  const {
+    androidTokenHash: _hiddenHash,
+    permanentApiKeyEncrypted: _hiddenEnc,
+    permanentApiKeyHash: _hiddenPermHash,
+    permanentApiKeyCreatedAt: _hiddenCreated,
+    ...publicSnapshot
+  } = cachedSnapshot;
+  const meta = getPermanentApiKeyMeta();
   return {
     ...publicSnapshot,
     androidBridge: {
       ...cachedSnapshot.androidBridge,
-      hasToken: Boolean(cachedSnapshot.androidTokenHash),
+      hasToken: true,
+      tokenPreview: meta.preview,
     },
   };
 }
@@ -334,15 +521,93 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
       ? Math.max(1, Math.min(60, Math.round(partial.syncIntervalMinutes)))
       : current.syncIntervalMinutes;
 
+  const allowedPositions = ['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const;
+  const allowedSizes = ['sm', 'md', 'lg', 'xl'] as const;
+  const allowedFrames = ['none', 'rounded', 'circle', 'glass', 'crimson'] as const;
+  const allowedIntroEffects = [
+    'cinema-zoom',
+    'crimson-burst',
+    'focus-reveal',
+    'anamorphic-rise',
+  ] as const;
+  const allowedTextEffects = [
+    'slide-left',
+    'slide-right',
+    'unfold-horizontal',
+    'blur-emerge',
+    'glow-sweep',
+    'rise-up',
+    'drop-down',
+    'zoom-reveal',
+    'typewriter',
+    'marquee-loop',
+    'cinema-fade',
+    'letter-spread',
+  ] as const;
+  const allowedTextModes = ['once', 'repeat', 'permanent'] as const;
+  const allowedTextPos = ['left', 'right', 'bottom', 'top'] as const;
+  const allowedTextBg = ['glass', 'crimson', 'transparent'] as const;
+  const allowedTextSize = ['sm', 'md', 'lg'] as const;
+
+  const rawLogoUrl = typeof partial.logoUrl === 'string' ? partial.logoUrl.trim() : '';
+  const safeLogoUrl =
+    rawLogoUrl && (rawLogoUrl.startsWith('/') || isSafeHttpUrl(rawLogoUrl))
+      ? rawLogoUrl.slice(0, 500)
+      : current.logoUrl || DEFAULT_LOGO_URL;
+
+  const prevLt = current.logoText || DEFAULT_SITE_SETTINGS.logoText!;
+  const inLt = partial.logoText;
+  const rawColor = typeof inLt?.textColor === 'string' ? inLt.textColor.trim() : '';
+  const safeTextColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : prevLt.textColor;
+
+  const nextLogoText = {
+    enabled: typeof inLt?.enabled === 'boolean' ? inLt.enabled : prevLt.enabled,
+    text: clampString(inLt?.text, 100, prevLt.text),
+    effect:
+      inLt?.effect && (allowedTextEffects as readonly string[]).includes(inLt.effect)
+        ? inLt.effect
+        : prevLt.effect,
+    displayMode:
+      inLt?.displayMode && (allowedTextModes as readonly string[]).includes(inLt.displayMode)
+        ? inLt.displayMode
+        : prevLt.displayMode,
+    position:
+      inLt?.position && (allowedTextPos as readonly string[]).includes(inLt.position)
+        ? inLt.position
+        : prevLt.position,
+    durationSeconds:
+      typeof inLt?.durationSeconds === 'number'
+        ? Math.max(2, Math.min(30, Math.round(inLt.durationSeconds)))
+        : prevLt.durationSeconds,
+    intervalSeconds:
+      typeof inLt?.intervalSeconds === 'number'
+        ? Math.max(5, Math.min(120, Math.round(inLt.intervalSeconds)))
+        : prevLt.intervalSeconds,
+    textColor: safeTextColor,
+    bgStyle:
+      inLt?.bgStyle && (allowedTextBg as readonly string[]).includes(inLt.bgStyle)
+        ? inLt.bgStyle
+        : prevLt.bgStyle,
+    fontSize:
+      inLt?.fontSize && (allowedTextSize as readonly string[]).includes(inLt.fontSize)
+        ? inLt.fontSize
+        : prevLt.fontSize,
+  };
+
   const nextSettings: SiteSettings = {
     siteName: clampString(partial.siteName, 80, current.siteName) || DEFAULT_SITE_SETTINGS.siteName,
     tagline: clampString(partial.tagline, 160, current.tagline),
+    logoUrl: safeLogoUrl,
     introEnabled:
       typeof partial.introEnabled === 'boolean' ? partial.introEnabled : current.introEnabled,
     introDurationMs,
     introSubtitle:
       clampString(partial.introSubtitle, 140, current.introSubtitle) ||
       DEFAULT_SITE_SETTINGS.introSubtitle,
+    introEffect:
+      partial.introEffect && (allowedIntroEffects as readonly string[]).includes(partial.introEffect)
+        ? partial.introEffect
+        : current.introEffect || 'crimson-burst',
     heroRotateMs,
     autoPlayNextEpisode:
       typeof partial.autoPlayNextEpisode === 'boolean'
@@ -353,7 +618,30 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
         ? partial.showPlayerWatermark
         : current.showPlayerWatermark,
     watermarkPosition:
-      partial.watermarkPosition === 'top-left' ? 'top-left' : current.watermarkPosition,
+      partial.watermarkPosition &&
+      (allowedPositions as readonly string[]).includes(partial.watermarkPosition)
+        ? partial.watermarkPosition
+        : current.watermarkPosition,
+    playerLogoEffect:
+      clampString(partial.playerLogoEffect, 64, current.playerLogoEffect || 'glow-crimson-pulse') ||
+      'glow-crimson-pulse',
+    playerLogoSpeed:
+      typeof partial.playerLogoSpeed === 'number'
+        ? Math.max(0.4, Math.min(2.5, Number(partial.playerLogoSpeed.toFixed(2))))
+        : current.playerLogoSpeed ?? 1,
+    playerLogoSize:
+      partial.playerLogoSize && (allowedSizes as readonly string[]).includes(partial.playerLogoSize)
+        ? partial.playerLogoSize
+        : current.playerLogoSize || 'md',
+    playerLogoOpacity:
+      typeof partial.playerLogoOpacity === 'number'
+        ? Math.max(0.25, Math.min(1, Number(partial.playerLogoOpacity.toFixed(2))))
+        : current.playerLogoOpacity ?? 0.95,
+    playerLogoFrame:
+      partial.playerLogoFrame && (allowedFrames as readonly string[]).includes(partial.playerLogoFrame)
+        ? partial.playerLogoFrame
+        : current.playerLogoFrame || 'rounded',
+    logoText: nextLogoText,
     syncIntervalMinutes,
     disabledServers: Array.isArray(partial.disabledServers)
       ? partial.disabledServers.map((s) => clampString(s, 40).toLowerCase()).filter(Boolean)

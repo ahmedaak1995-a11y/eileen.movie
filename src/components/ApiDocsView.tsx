@@ -15,6 +15,7 @@ import {
 interface ApiDocsViewProps {
   onBack?: () => void;
   embedded?: boolean;
+  permanentApiKey?: string;
 }
 
 interface EndpointDef {
@@ -28,7 +29,7 @@ interface EndpointDef {
 
 type CodeLang = 'flutter' | 'kotlin' | 'swift' | 'js';
 
-export function ApiDocsView({onBack, embedded = false}: ApiDocsViewProps) {
+export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: ApiDocsViewProps) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const baseUrl = `${origin}/api/v2`;
 
@@ -37,11 +38,17 @@ export function ApiDocsView({onBack, embedded = false}: ApiDocsViewProps) {
   const [sampleWatchId, setSampleWatchId] = useState<string>('');
   const [activeEndpointId, setActiveEndpointId] = useState<string>('bootstrap');
   const [testUrl, setTestUrl] = useState<string>('/api/v2/bootstrap');
-  const [testApiKey, setTestApiKey] = useState<string>('');
+  const [testApiKey, setTestApiKey] = useState<string>(permanentApiKey);
   const [testLoading, setTestLoading] = useState(false);
   const [testResponse, setTestResponse] = useState<string>('');
   const [testStatus, setTestStatus] = useState<number | null>(null);
-  const [codeLang, setCodeLang] = useState<CodeLang>('flutter');
+  const [codeLang, setCodeLang] = useState<CodeLang>('kotlin');
+
+  useEffect(() => {
+    if (permanentApiKey) {
+      setTestApiKey(permanentApiKey);
+    }
+  }, [permanentApiKey]);
 
   useEffect(() => {
     let active = true;
@@ -204,9 +211,11 @@ export function ApiDocsView({onBack, embedded = false}: ApiDocsViewProps) {
   );
 
   useEffect(() => {
-    void runLiveTest(endpoints[0]);
+    if (testApiKey.trim()) {
+      void runLiveTest(endpoints[0]);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [testApiKey]);
 
   const snippets: Record<CodeLang, {label: string; code: string}> = {
     flutter: {
@@ -316,16 +325,16 @@ export async function fetchPlaybackStream(id) {
             </button>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <span className="w-1.5 h-8 rounded-full bg-gradient-to-b from-amber-400 to-rose-500" />
+            <span className="w-1.5 h-8 rounded-full bg-gradient-to-b from-[#FF1E2D] to-[#99000C]" />
             <h1 className="text-xl sm:text-2xl font-extrabold text-white">
               بوابة الربط السرية · Eilin API v2.0
             </h1>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
-              أحدث إصدار · متوافق مع v1
+              مفتاح X-API-Key دائم · بث لحظي SSE
             </span>
           </div>
           <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl">
-            مخفية حصراً داخل لوحة التحكم؛ توفر إقلاعاً سريعاً في طلب واحد (/bootstrap)، إعادة المحاولة التلقائية، روابط صور محمية، وترويسات بث مباشر بدون تقطيع.
+            مخفية حصراً داخل لوحة التحكم؛ محمية بمفتاح <span dir="ltr" className="font-mono text-rose-300">X-API-Key</span> واحد دائم غير قابل للتغيير وتوفر بثاً لحظياً عبر <span dir="ltr" className="font-mono text-zinc-200">/api/android/live</span>.
           </p>
         </div>
 
@@ -336,48 +345,48 @@ export async function fetchPlaybackStream(id) {
             rel="noopener noreferrer"
             className="tv-focusable inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-100 text-xs sm:text-sm font-medium"
           >
-            <ExternalLink className="w-4 h-4 text-amber-400" />
+            <ExternalLink className="w-4 h-4 text-rose-400" />
             <span>OpenAPI 3.1 (v2 JSON)</span>
           </a>
         </div>
       </div>
 
-      {/* Base URL Bar + Optional Key Tester */}
+      {/* Base URL Bar + Permanent Key Tester */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-8 rounded-2xl bg-[#10121B] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="xl:col-span-8 rounded-2xl bg-[#10080A] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
-            <span className="text-xs font-semibold text-amber-400">
+            <span className="text-xs font-semibold text-rose-400">
               رابط الأساس المحدّث (API v2 Base URL)
             </span>
             <p dir="ltr" className="font-mono text-sm sm:text-base text-white truncate select-all">
               {baseUrl}
             </p>
             <p className="text-[11px] text-zinc-500">
-              المسار القديم <code dir="ltr">/api/v1</code> يعمل تلقائياً بالتوازي دون انقطاع.
+              المسار <code dir="ltr">/api/android/live</code> يبث التحديثات لحظياً فور أي تعديل، و<code dir="ltr">/api/v1</code> يعمل بالتوازي.
             </p>
           </div>
           <button
             type="button"
             onClick={() => handleCopy('base-url', baseUrl)}
-            className="tv-focusable shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
+            className="btn-crimson-primary tv-focusable shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
           >
             {copiedId === 'base-url' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             <span>{copiedId === 'base-url' ? 'تم النسخ' : 'نسخ رابط API v2'}</span>
           </button>
         </div>
 
-        <div className="xl:col-span-4 rounded-2xl bg-[#10121B] border border-white/[0.08] p-4 sm:p-5 space-y-2">
-          <label className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-            <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-            <span>اختبار بمفتاح X-API-Key (اختياري)</span>
+        <div className="xl:col-span-4 rounded-2xl bg-[#10080A] border border-rose-500/25 p-4 sm:p-5 space-y-2">
+          <label className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5 text-rose-400" />
+            <span>مفتاح X-API-Key الدائم للاختبار</span>
           </label>
           <input
             type="password"
             dir="ltr"
             value={testApiKey}
             onChange={(e) => setTestApiKey(e.target.value)}
-            placeholder="اتركه فارغاً إذا لم يُضبط EILIN_API_KEY"
-            className="w-full px-3 py-2 rounded-xl bg-[#07080D] border border-white/10 text-xs text-white focus:border-amber-400/50 focus:outline-none"
+            placeholder="يُعبّأ تلقائياً من لوحة التحكم"
+            className="w-full px-3 py-2 rounded-xl bg-[#050304] border border-white/10 text-xs text-white focus:border-rose-500/60 focus:outline-none"
           />
         </div>
       </div>

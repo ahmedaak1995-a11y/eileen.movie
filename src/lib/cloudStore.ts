@@ -13,7 +13,7 @@ import {
   where,
   type Timestamp,
 } from 'firebase/firestore';
-import type {MediaItem, WatchHistoryItem} from '../types.ts';
+import type {MediaItem, WatchedEpisodeEntry, WatchHistoryItem} from '../types.ts';
 import {db, handleFirestoreError, OperationType} from './firebase.ts';
 
 export const ADMIN_EMAIL = 'ahmed.aak.1995@gmail.com';
@@ -329,10 +329,110 @@ export async function saveWatchHistoryInCloud(
   }
 }
 
+export function subscribeUserWatched(
+  uid: string,
+  onData: (watchedUrls: string[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const path = `users/${uid}/watched`;
+  const q = query(
+    collection(db, 'users', uid, 'watched'),
+    where('ownerId', '==', uid),
+    limit(400),
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const urls: string[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data();
+        if (data.watched === true && typeof data.url === 'string' && data.url.trim()) {
+          urls.push(data.url.trim());
+        }
+      }
+      onData(urls);
+    },
+    (error) => {
+      onError?.(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export async function setEpisodeWatchedInCloud(
+  uid: string,
+  item: {url: string; title: string; seriesUrl?: string; episodeNumber?: string},
+  watched: boolean,
+): Promise<void> {
+  const safeUrl = safeRequiredHttpsUrl(item.url, 600);
+  if (!safeUrl) return;
+
+  const docId = await toFirestoreDocId(safeUrl);
+  const path = `users/${uid}/watched/${docId}`;
+  const ref = doc(db, 'users', uid, 'watched', docId);
+
+  if (!watched) {
+    try {
+      await deleteDoc(ref);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    return;
+  }
+
+  const safeTitle = clampStr(item.title, 300) || 'حلقة';
+  const safeSeriesUrl = safeOptionalHttpUrl(item.seriesUrl, 600);
+  const safeEpNum = clampStr(item.episodeNumber, 32);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existingSnap.exists()) {
+    const createPayload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      title: safeTitle,
+      url: safeUrl,
+      watched: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (safeSeriesUrl) createPayload.seriesUrl = safeSeriesUrl;
+    if (safeEpNum) createPayload.episodeNumber = safeEpNum;
+
+    try {
+      await setDoc(ref, createPayload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    return;
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    title: safeTitle,
+    watched: true,
+    updatedAt: serverTimestamp(),
+  };
+  if (safeSeriesUrl) updatePayload.seriesUrl = safeSeriesUrl;
+  if (safeEpNum) updatePayload.episodeNumber = safeEpNum;
+
+  try {
+    await updateDoc(ref, updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function syncGuestDataToCloud(
   uid: string,
   guestFavorites: MediaItem[],
   guestHistory: WatchHistoryItem[],
+  guestWatched: WatchedEpisodeEntry[] = [],
 ): Promise<void> {
   const favBatch = guestFavorites.slice(0, 10);
   for (const fav of favBatch) {
@@ -351,6 +451,16 @@ export async function syncGuestDataToCloud(
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await saveWatchHistoryInCloud(uid, item);
+    }
+  }
+
+  const watchedBatch = guestWatched.filter((w) => w.watched).slice(0, 20);
+  for (const w of watchedBatch) {
+    const docId = await toFirestoreDocId(w.url);
+    const ref = doc(db, 'users', uid, 'watched', docId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setEpisodeWatchedInCloud(uid, w, true);
     }
   }
 }

@@ -17,7 +17,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type {ResolvedStream, WatchServer} from '../types.ts';
+import type {
+  LogoTextConfig,
+  PlayerLogoFrame,
+  PlayerLogoSize,
+  ResolvedStream,
+  WatchServer,
+  WatermarkPosition,
+} from '../types.ts';
+import {PlayerWatermark} from './PlayerWatermark.tsx';
 
 interface CinemaPlayerProps {
   episodeUrl: string;
@@ -30,7 +38,14 @@ interface CinemaPlayerProps {
   nextEpisodeTitle?: string;
   autoPlayNext?: boolean;
   showWatermark?: boolean;
-  watermarkPosition?: 'top-right' | 'top-left';
+  watermarkPosition?: WatermarkPosition;
+  logoUrl?: string;
+  logoEffectId?: string;
+  logoSpeed?: number;
+  logoSize?: PlayerLogoSize;
+  logoOpacity?: number;
+  logoFrame?: PlayerLogoFrame;
+  logoText?: LogoTextConfig;
   onNextEpisode?: () => void;
   onRefreshServers?: () => void;
   onProgress?: (currentTime: number, duration: number) => void;
@@ -73,6 +88,13 @@ export function CinemaPlayer({
   autoPlayNext = true,
   showWatermark = true,
   watermarkPosition = 'top-right',
+  logoUrl,
+  logoEffectId,
+  logoSpeed,
+  logoSize,
+  logoOpacity,
+  logoFrame,
+  logoText,
   onNextEpisode,
   onRefreshServers,
   onProgress,
@@ -785,51 +807,26 @@ export function CinemaPlayer({
             : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] group select-none'
       }
     >
-      {/* Persistent Ultra-HD 4K Transparent Cutout Broadcast Watermark Locked in Corner */}
-      {showWatermark && (
-        <div
-          dir="rtl"
-          aria-hidden="true"
-          className={`pointer-events-none select-none absolute top-[max(0.85rem,env(safe-area-inset-top))] sm:top-[max(1.1rem,env(safe-area-inset-top))] z-40 animate-player-bug ${
-            watermarkPosition === 'top-left'
-              ? 'left-[max(0.85rem,env(safe-area-inset-left))] sm:left-[max(1.1rem,env(safe-area-inset-left))]'
-              : 'right-[max(0.85rem,env(safe-area-inset-right))] sm:right-[max(1.1rem,env(safe-area-inset-right))]'
-          }`}
-        >
-          <div className="relative flex items-center justify-center px-2 py-1.5 rounded-2xl bg-[#07080D]/45 backdrop-blur-md border border-white/[0.1] shadow-[0_10px_30px_-8px_rgba(0,0,0,0.85)] overflow-hidden">
-            <div
-              className="pointer-events-none absolute -inset-3 rounded-full animate-player-logo-glow"
-              style={{
-                background:
-                  'radial-gradient(circle at 50% 50%, rgba(244,63,94,0.28), rgba(251,146,60,0.16) 45%, transparent 72%)',
-              }}
-            />
-            <div
-              className="pointer-events-none absolute inset-y-0 w-12 animate-player-logo-sheen"
-              style={{
-                background:
-                  'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.26) 50%, transparent 100%)',
-              }}
-            />
-            <img
-              src="/assets/eilin-logo-cutout.png"
-              alt="شعار ايلين"
-              loading="eager"
-              decoding="sync"
-              referrerPolicy="no-referrer"
-              className="relative h-8 sm:h-10 lg:h-11 2xl:h-12 w-auto object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] animate-player-logo-float"
-            />
-          </div>
-        </div>
-      )}
+      {/* Persistent Ultra-HD New App Icon Watermark Locked Inside Fullscreen & Rotation Container */}
+      <PlayerWatermark
+        visible={showWatermark}
+        logoUrl={logoUrl}
+        position={watermarkPosition}
+        effectId={logoEffectId}
+        speed={logoSpeed}
+        size={logoSize}
+        opacity={logoOpacity}
+        frame={logoFrame}
+        logoText={logoText}
+      />
 
       {/* Top In-Player Action Bar (Exclusive Server Switcher + Fullscreen in Embed/Active Modes) */}
       {!isLoading && (servers.length > 0 || streams.length > 0) && (
         <div
-          className={`pointer-events-none absolute top-[max(0.85rem,env(safe-area-inset-top))] sm:top-[max(1.1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2 transition-opacity duration-200 ${
+          className={`pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] sm:top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2 transition-opacity duration-200 ${
             watermarkPosition === 'top-left'
-              ? 'right-[max(0.85rem,env(safe-area-inset-right))] sm:right-[max(1.1rem,env(safe-area-inset-right))]'
-              : 'left-[max(0.85rem,env(safe-area-inset-left))] sm:left-[max(1.1rem,env(safe-area-inset-left))]'
+              ? 'right-[max(0.75rem,env(safe-area-inset-right))] sm:right-[max(1rem,env(safe-area-inset-right))]'
+              : 'left-[max(0.75rem,env(safe-area-inset-left))] sm:left-[max(1rem,env(safe-area-inset-left))]'
           } ${
             showControls || !isPlaying || showingIframe || showServersMenu
               ? 'opacity-100'

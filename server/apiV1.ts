@@ -23,6 +23,7 @@ export interface ApiV1Deps {
   resolveUnifiedStreams: (url: string, bypassCache?: boolean) => Promise<ResolvedStream[]>;
   getSiteSettings: () => SiteSettings;
   getPlatformRevision: () => number;
+  verifyPermanentApiKey?: (token: string) => boolean;
   subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
 }
 
@@ -264,23 +265,23 @@ function buildConfigPayload(
       autoPlayNextEpisode: settings.autoPlayNextEpisode,
       showWatermark: settings.showPlayerWatermark,
       watermarkPosition: settings.watermarkPosition,
-      watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+      watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
       serverOrder: settings.serverOrder,
       embedUrlTemplate: `${origin}/?embed=1&id={id}`,
     },
     assets: {
-      logoUrl: `${origin}/assets/eilin-logo-cutout.png`,
-      watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+      logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+      watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
       icon512Url: `${origin}/assets/eilin-icon-512.png`,
       icon192Url: `${origin}/assets/eilin-icon-192.png`,
       faviconUrl: `${origin}/favicon.ico`,
       splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
     },
     theme: {
-      background: '#07080D',
-      surface: '#10121B',
-      accentAmber: '#FB923C',
-      accentRose: '#F43F5E',
+      background: '#050304',
+      surface: '#12080A',
+      accentCrimson: '#E50914',
+      accentRed: '#FF1E2D',
     },
     sdkFiles: {
       appConfigJson: `${origin}${apiPrefix}/sdk/eilin-app-config.json?download=1`,
@@ -431,14 +432,17 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   const router = express.Router();
 
   const configuredApiKey = () => (process.env.EILIN_API_KEY || '').trim();
+  const isKeyAuthActive = () =>
+    Boolean(deps.verifyPermanentApiKey) || configuredApiKey().length > 0;
 
-  // CORS & Version headers: open read-only CORS when public; origin-restricted when EILIN_API_KEY is active
+  // Strict origin-only CORS when permanent X-API-Key authentication is active
   router.use((req, res, next) => {
-    const keyRequired = configuredApiKey().length > 0;
+    const keyRequired = isKeyAuthActive();
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
 
     res.setHeader('X-API-Version', API_VERSION);
+    res.setHeader('X-Eilin-Auth-Mode', 'permanent-x-api-key');
 
     if (!keyRequired) {
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -448,7 +452,10 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     }
 
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Range, X-API-Key, Authorization, If-None-Match');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Accept, Range, X-API-Key, X-Android-Key, Authorization, If-None-Match',
+    );
     res.setHeader('Access-Control-Max-Age', '86400');
     res.setHeader('Access-Control-Expose-Headers', 'X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag');
 
@@ -477,7 +484,8 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         status: 'healthy',
         revision: deps.getPlatformRevision(),
         uptimeSeconds: Math.floor(process.uptime()),
-        authRequired: configuredApiKey().length > 0,
+        authRequired: isKeyAuthActive(),
+        authHeader: 'X-API-Key',
         timestamp: Date.now(),
       },
       meta: {apiVersion: API_VERSION, timestamp: Date.now()},
@@ -491,7 +499,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   router.get('/', (req, res) => {
     const origin = sanitizeOrigin(req);
     const apiPrefix = getApiPrefix(req);
-    const requiresApiKey = configuredApiKey().length > 0;
+    const requiresApiKey = isKeyAuthActive();
     res.json({
       ok: true,
       data: {
@@ -540,7 +548,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   router.get('/openapi.json', (req, res) => {
     const origin = sanitizeOrigin(req);
     const apiPrefix = getApiPrefix(req);
-    res.json(buildOpenApiSpec(origin, apiPrefix, configuredApiKey().length > 0));
+    res.json(buildOpenApiSpec(origin, apiPrefix, isKeyAuthActive()));
   });
 
   // Downloadable App Integration SDK files & Guide
@@ -563,7 +571,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     }
     const origin = sanitizeOrigin(req);
     const apiPrefix = getApiPrefix(req);
-    const rendered = renderSdkTemplate(file, origin, configuredApiKey().length > 0, apiPrefix);
+    const rendered = renderSdkTemplate(file, origin, isKeyAuthActive(), apiPrefix);
     res.setHeader('Content-Type', rendered.contentType);
     if (req.query.download === '1') {
       res.setHeader('Content-Disposition', `attachment; filename="${rendered.filename}"`);
@@ -571,23 +579,37 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     res.send(rendered.content);
   });
 
-  // Optional API Key guard when EILIN_API_KEY env var is configured
+  // Permanent single X-API-Key guard across all content endpoints
   router.use((req, res, next) => {
     const expectedKey = configuredApiKey();
-    if (!expectedKey) return next();
+    const hasPermanentVerifier = Boolean(deps.verifyPermanentApiKey);
+    if (!expectedKey && !hasPermanentVerifier) return next();
 
     const headerKey = typeof req.get('x-api-key') === 'string' ? req.get('x-api-key')!.trim() : '';
-    const authHeader = typeof req.get('authorization') === 'string' ? req.get('authorization')!.trim() : '';
+    const headerAndroid =
+      typeof req.get('x-android-key') === 'string' ? req.get('x-android-key')!.trim() : '';
+    const authHeader =
+      typeof req.get('authorization') === 'string' ? req.get('authorization')!.trim() : '';
     const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-    const queryKey = typeof req.query.api_key === 'string' ? req.query.api_key.trim() : '';
-    const provided = headerKey || bearerKey || queryKey;
+    const queryKey =
+      typeof req.query.api_key === 'string'
+        ? req.query.api_key.trim()
+        : typeof req.query.token === 'string'
+          ? req.query.token.trim()
+          : '';
+    const provided = headerKey || headerAndroid || bearerKey || queryKey;
 
-    if (!provided || !safeEqualSecret(provided, expectedKey)) {
+    const validEnv = Boolean(expectedKey && provided && safeEqualSecret(provided, expectedKey));
+    const validPermanent = Boolean(
+      hasPermanentVerifier && provided && deps.verifyPermanentApiKey!(provided),
+    );
+
+    if (!validEnv && !validPermanent) {
       return res.status(401).json({
         ok: false,
         error: {
           code: 'UNAUTHORIZED',
-          message: 'مفتاح API غير صالح أو مفقود. أرسله عبر X-API-Key.',
+          message: 'مفتاح X-API-Key الدائم غير صالح أو مفقود. احصل عليه من لوحة التحكم /eileen.',
           retryable: false,
         },
       });
@@ -1024,7 +1046,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           streamEndpoint: `${origin}${apiPrefix}/stream/${Buffer.from(detail.url).toString('base64url')}`,
           embedPlayerUrl: `${origin}/?embed=1&id=${encodeURIComponent(Buffer.from(detail.url).toString('base64url'))}`,
           playerBrand: {
-            watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+            watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
             showWatermark: deps.getSiteSettings().showPlayerWatermark,
             watermarkPosition: deps.getSiteSettings().watermarkPosition,
             autoPlayNextEpisode: deps.getSiteSettings().autoPlayNextEpisode,

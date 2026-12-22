@@ -24,7 +24,7 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
-  Sparkles,
+  Sliders,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -35,13 +35,27 @@ import type {
   CustomServerEntry,
   ExternalSourceConfig,
   ExternalSourceSection,
+  IntroEffect,
+  LogoTextConfig,
+  LogoTextEffectId,
   MediaItem,
   MediaType,
+  PlayerLogoFrame,
+  PlayerLogoSize,
   ResolvedStream,
   SiteSettings,
   WatchServer,
+  WatermarkPosition,
 } from '../types.ts';
 import {ApiDocsView} from './ApiDocsView.tsx';
+import {PlayerWatermark} from './PlayerWatermark.tsx';
+import {EILIN_LOGO_URL} from '../lib/branding.ts';
+import {
+  EFFECT_CATEGORY_LABELS,
+  LOGO_TEXT_EFFECTS,
+  PLAYER_LOGO_EFFECTS,
+  type LogoEffectCategory,
+} from '../lib/playerEffects.ts';
 
 interface AdminDashboardProps {
   onExitAdmin: () => void;
@@ -73,6 +87,13 @@ interface DashboardResponse {
   };
   system: {
     apiKeyProtected: boolean;
+    permanentApiKeyMeta?: {
+      preview: string;
+      createdAt: number;
+      source: string;
+    };
+    liveAndroidClients?: number;
+    platformRevision?: number;
     cacheEntries: number;
     upstreamSource: string;
     nodeVersion: string;
@@ -119,6 +140,8 @@ export function AdminDashboard({
   // Editable Settings State
   const [settingsDraft, setSettingsDraft] = useState<SiteSettings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [effectCategoryFilter, setEffectCategoryFilter] = useState<'all' | LogoEffectCategory>('all');
+  const [effectSearch, setEffectSearch] = useState('');
 
   // Curated Pin Form
   const [curatedTitle, setCuratedTitle] = useState('');
@@ -169,10 +192,20 @@ export function AdminDashboard({
   } | null>(null);
   const [savingSource, setSavingSource] = useState(false);
 
-  // Android Silent Bridge State
+  // Android Silent Bridge & Permanent Immutable X-API-Key State
   const [androidDraft, setAndroidDraft] = useState<AndroidBridgeSettings | null>(null);
   const [savingAndroid, setSavingAndroid] = useState(false);
-  const [generatedAndroidToken, setGeneratedAndroidToken] = useState<string | null>(null);
+  const [permanentKey, setPermanentKey] = useState<string>('');
+  const [permanentKeyMeta, setPermanentKeyMeta] = useState<{
+    preview: string;
+    createdAt: number;
+    source: string;
+  } | null>(null);
+  const [permanentKeyVisible, setPermanentKeyVisible] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
+  const [liveClients, setLiveClients] = useState(0);
+  const [platformRevision, setPlatformRevision] = useState(1);
+  const [pushingLive, setPushingLive] = useState(false);
   const [androidTestPreview, setAndroidTestPreview] = useState<{
     revision: number;
     latestCount: number;
@@ -192,7 +225,10 @@ export function AdminDashboard({
   const loadDashboard = useCallback(async () => {
     setDashLoading(true);
     try {
-      const res = await fetch('/api/admin/dashboard', {credentials: 'include'});
+      const [res, keyRes] = await Promise.all([
+        fetch('/api/admin/dashboard', {credentials: 'include'}),
+        fetch('/api/admin/permanent-key', {credentials: 'include'}).catch(() => null),
+      ]);
       if (res.status === 401) {
         setAuthenticated(false);
         return;
@@ -202,6 +238,32 @@ export function AdminDashboard({
         setDashboard(data);
         setSettingsDraft(data.snapshot.settings);
         setAndroidDraft(data.snapshot.androidBridge);
+        if (data.system.permanentApiKeyMeta) {
+          setPermanentKeyMeta(data.system.permanentApiKeyMeta);
+        }
+        if (typeof data.system.liveAndroidClients === 'number') {
+          setLiveClients(data.system.liveAndroidClients);
+        }
+        if (typeof data.system.platformRevision === 'number') {
+          setPlatformRevision(data.system.platformRevision);
+        }
+      }
+      if (keyRes && keyRes.ok) {
+        const keyData = await keyRes.json();
+        if (keyData?.ok && keyData.apiKey) {
+          setPermanentKey(String(keyData.apiKey));
+          setPermanentKeyMeta({
+            preview: keyData.preview || '',
+            createdAt: Number(keyData.createdAt) || 0,
+            source: keyData.source || 'generated',
+          });
+          if (typeof keyData.liveAndroidClients === 'number') {
+            setLiveClients(keyData.liveAndroidClients);
+          }
+          if (typeof keyData.revision === 'number') {
+            setPlatformRevision(keyData.revision);
+          }
+        }
       }
     } catch {
       showToast('err', 'تعذر تحميل بيانات لوحة التحكم');
@@ -684,23 +746,43 @@ export function AdminDashboard({
     }
   };
 
-  const handleRotateAndroidToken = async () => {
+  const handleCopyPermanentKey = async () => {
+    if (!permanentKey) return;
     try {
-      const res = await fetch('/api/admin/android-bridge/rotate-token', {
+      await navigator.clipboard.writeText(permanentKey);
+      setKeyCopied(true);
+      showToast('ok', 'تم نسخ مفتاح X-API-Key الدائم لتطبيق الأندرويد');
+      window.setTimeout(() => setKeyCopied(false), 2000);
+    } catch {
+      showToast('err', 'تعذر نسخ المفتاح تلقائياً — انسخه يدوياً');
+    }
+  };
+
+  const handlePushLiveNow = async () => {
+    setPushingLive(true);
+    try {
+      const res = await fetch('/api/admin/android-bridge/push-now', {
         method: 'POST',
         credentials: 'include',
       });
       const data = await res.json();
       if (data.ok) {
-        setGeneratedAndroidToken(data.token);
-        setAndroidDraft(data.androidBridge);
-        showToast('ok', 'تم توليد مفتاح ربط جديد — احفظه في تطبيق الأندرويد الآن');
+        if (typeof data.liveAndroidClients === 'number') {
+          setLiveClients(data.liveAndroidClients);
+        }
+        if (typeof data.event?.revision === 'number') {
+          setPlatformRevision(data.event.revision);
+        }
+        showToast('ok', 'تم بث التحديث اللحظي لجميع أجهزة الأندرويد المتصلة');
         await loadDashboard();
+        onCatalogMutated?.();
       } else {
-        showToast('err', 'تعذر توليد مفتاح الربط');
+        showToast('err', data.error || 'تعذر إرسال التحديث اللحظي');
       }
     } catch {
-      showToast('err', 'تعذر توليد مفتاح الربط');
+      showToast('err', 'حدث خطأ أثناء إرسال التحديث اللحظي');
+    } finally {
+      setPushingLive(false);
     }
   };
 
@@ -708,8 +790,8 @@ export function AdminDashboard({
     setTestingAndroidSync(true);
     try {
       const headers: Record<string, string> = {};
-      if (generatedAndroidToken) {
-        headers['X-Android-Key'] = generatedAndroidToken;
+      if (permanentKey) {
+        headers['X-API-Key'] = permanentKey;
       }
       const res = await fetch('/api/android/silent-sync?refresh=1', {headers});
       const data = await res.json();
@@ -721,9 +803,9 @@ export function AdminDashboard({
           seriesCount: (data.catalog.series || []).length,
           customSectionsCount: (data.catalog.customSections || []).length,
         });
-        showToast('ok', 'سيرفر الأندرويد الصامت استجاب بنجاح');
+        showToast('ok', 'سيرفر الأندرويد الصامت استجاب بالمفتاح الدائم بنجاح');
       } else {
-        showToast('err', data.error || 'تعذر اختبار المزامنة (تأكد من تمرير مفتاح الربط)');
+        showToast('err', data.error || 'تعذر اختبار المزامنة بالمفتاح الدائم');
       }
     } catch {
       showToast('err', 'تعذر الاتصال بسيرفر الأندرويد');
@@ -749,11 +831,14 @@ export function AdminDashboard({
       >
         <div className="w-full max-w-md rounded-3xl bg-[#10121B] border border-white/[0.08] p-6 sm:p-8 shadow-2xl space-y-6 animate-view-enter">
           <div className="flex items-center justify-between gap-3">
-            <img
-              src="/assets/eilin-logo-cutout.png"
-              alt="ايلين"
-              className="h-10 w-auto object-contain"
-            />
+            <div className="flex items-center gap-2.5">
+              <img
+                src={EILIN_LOGO_URL}
+                alt="ايلين"
+                className="w-11 h-11 aspect-square rounded-2xl object-cover ring-1 ring-red-500/50"
+              />
+              <span className="text-lg font-extrabold text-white">ايلين</span>
+            </div>
             <button
               type="button"
               onClick={onExitAdmin}
@@ -858,9 +943,9 @@ export function AdminDashboard({
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/[0.07]">
             <div className="flex items-center gap-2.5">
               <img
-                src="/assets/eilin-logo-cutout.png"
+                src={settingsDraft?.logoUrl || EILIN_LOGO_URL}
                 alt="ايلين"
-                className="h-8 w-auto object-contain"
+                className="w-9 h-9 aspect-square rounded-xl object-cover ring-1 ring-red-500/50"
               />
               <div>
                 <p className="text-sm font-bold text-white">إدارة أيلين</p>
@@ -992,11 +1077,15 @@ export function AdminDashboard({
                         </span>
                       </div>
                       <div className="flex items-center justify-between py-2 border-b border-white/[0.06]">
-                        <span className="text-zinc-400">حماية API التطبيقات</span>
-                        <span className="text-zinc-200">
-                          {dashboard.system.apiKeyProtected
-                            ? 'مفعلة بمفتاح X-API-Key'
-                            : 'قراءة عامة مفعلة'}
+                        <span className="text-zinc-400">مفتاح الربط الدائم (X-API-Key)</span>
+                        <span className="text-emerald-300 font-semibold">
+                          مفعل ودائم · إصدار #{platformRevision}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between py-2 border-b border-white/[0.06]">
+                        <span className="text-zinc-400">أجهزة الأندرويد المتصلة لحظياً</span>
+                        <span className="font-mono-nums text-rose-300 font-bold">
+                          {liveClients} جهاز
                         </span>
                       </div>
                       <div className="flex items-center justify-between py-2 border-b border-white/[0.06]">
@@ -1023,22 +1112,42 @@ export function AdminDashboard({
                 <div className="space-y-6 animate-view-enter">
                   <div className="flex items-center justify-between gap-4 border-b border-white/[0.07] pb-4">
                     <h1 className="text-xl sm:text-2xl font-bold text-white">
-                      إعدادات المنصة والانترو والمشغل
+                      إعدادات المنصة والانترو والمشغل ({PLAYER_LOGO_EFFECTS.length} تأثيراً)
                     </h1>
                     <button
                       type="button"
                       disabled={savingSettings}
                       onClick={() => handleSaveSettings()}
-                      className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                      className="btn-crimson-primary inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
                     >
                       <Save className="w-4 h-4" />
                       <span>{savingSettings ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
                     </button>
                   </div>
 
+                  {/* Identity & Cinematic Intro */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
-                      <h2 className="text-sm font-bold text-amber-300">الهوية والسبلاش التفاعلي</h2>
+                    <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-rose-400">الهوية والانترو السينمائي</h2>
+                      <div className="flex items-center gap-3 p-3 rounded-xl bg-[#050304] border border-white/[0.07]">
+                        <img
+                          src={settingsDraft.logoUrl || EILIN_LOGO_URL}
+                          alt="شعار ايلين"
+                          className="w-12 h-12 aspect-square rounded-xl object-cover ring-1 ring-red-500/50 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <label className="text-[11px] text-zinc-400 block">رابط أيقونة المنصة والمشغل</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={settingsDraft.logoUrl || EILIN_LOGO_URL}
+                            onChange={(e) =>
+                              setSettingsDraft({...settingsDraft, logoUrl: e.target.value})
+                            }
+                            className="w-full min-h-[36px] px-3 rounded-lg bg-[#10080A] border border-white/10 text-xs text-white font-mono"
+                          />
+                        </div>
+                      </div>
                       <div className="space-y-1.5">
                         <label className="text-xs text-zinc-400">اسم المنصة</label>
                         <input
@@ -1047,21 +1156,60 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setSettingsDraft({...settingsDraft, siteName: e.target.value})
                           }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <label className="text-xs text-zinc-400">النص الترحيبي داخل الانترو</label>
+                        <label className="text-xs text-zinc-400">النص الترحيبي داخل الانترو (يظهر سينمائياً)</label>
                         <input
                           type="text"
                           value={settingsDraft.introSubtitle}
                           onChange={(e) =>
                             setSettingsDraft({...settingsDraft, introSubtitle: e.target.value})
                           }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                       </div>
-                      <div className="flex items-center justify-between pt-2">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <label className="text-xs text-zinc-400">تأثير الانترو</label>
+                          <select
+                            value={settingsDraft.introEffect || 'crimson-burst'}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introEffect: e.target.value as IntroEffect,
+                              })
+                            }
+                            className="w-full min-h-[42px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                          >
+                            <option value="crimson-burst">انفجار ضوئي قرمزي</option>
+                            <option value="cinema-zoom">زوم سينمائي عميق</option>
+                            <option value="focus-reveal">ظهور بؤري ناعم</option>
+                            <option value="anamorphic-rise">صعود أنامورفيك</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs text-zinc-400">
+                            المدة: <span className="font-mono-nums text-rose-300 font-bold">{settingsDraft.introDurationMs / 1000}s</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={1800}
+                            max={8000}
+                            step={200}
+                            value={settingsDraft.introDurationMs}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introDurationMs: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600 cursor-pointer mt-2"
+                          />
+                        </div>
+                      </div>
+                      <label className="flex items-center justify-between pt-1 cursor-pointer">
                         <span className="text-xs sm:text-sm text-zinc-200">
                           تفعيل الانترو السينمائي عند التشغيل
                         </span>
@@ -1071,103 +1219,413 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setSettingsDraft({...settingsDraft, introEnabled: e.target.checked})
                           }
-                          className="w-5 h-5 accent-amber-400 cursor-pointer"
+                          className="w-5 h-5 accent-rose-600 cursor-pointer"
                         />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-zinc-400">
-                          مدة الانترو (ثوانٍ):{' '}
-                          <span className="font-mono-nums text-amber-300 font-bold">
-                            {settingsDraft.introDurationMs / 1000}s
-                          </span>
-                        </label>
-                        <input
-                          type="range"
-                          min={1600}
-                          max={8000}
-                          step={200}
-                          value={settingsDraft.introDurationMs}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              introDurationMs: Number(e.target.value),
-                            })
-                          }
-                          className="w-full accent-amber-400 cursor-pointer"
-                        />
-                      </div>
+                      </label>
                     </div>
 
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
-                      <h2 className="text-sm font-bold text-amber-300">إعدادات المشغل والمزامنة</h2>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs sm:text-sm text-zinc-200">
-                          تشغيل الحلقة التالية تلقائياً عند الانتهاء
+                    {/* Player Basics & Live Watermark Preview */}
+                    <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-rose-400">معاينة حية وإعدادات المشغل</h2>
+
+                      {/* Live Preview Stage */}
+                      <div className="relative h-40 rounded-2xl bg-[radial-gradient(circle_at_30%_30%,#2A0B11_0%,#090507_65%,#000_100%)] border border-red-500/25 flex items-center justify-center overflow-hidden p-4">
+                        <span className="absolute top-2.5 right-3 text-[11px] text-zinc-400 font-semibold">
+                          معاينة الشعار داخل المشغل
                         </span>
-                        <input
-                          type="checkbox"
-                          checked={settingsDraft.autoPlayNextEpisode}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              autoPlayNextEpisode: e.target.checked,
-                            })
-                          }
-                          className="w-5 h-5 accent-amber-400 cursor-pointer"
+                        <PlayerWatermark
+                          previewMode
+                          visible={settingsDraft.showPlayerWatermark}
+                          logoUrl={settingsDraft.logoUrl || EILIN_LOGO_URL}
+                          position={settingsDraft.watermarkPosition}
+                          effectId={settingsDraft.playerLogoEffect || 'glow-crimson-pulse'}
+                          speed={settingsDraft.playerLogoSpeed ?? 1}
+                          size={settingsDraft.playerLogoSize || 'md'}
+                          opacity={settingsDraft.playerLogoOpacity ?? 0.95}
+                          frame={settingsDraft.playerLogoFrame || 'rounded'}
+                          logoText={settingsDraft.logoText}
                         />
                       </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs sm:text-sm text-zinc-200">
-                          إظهار شعار أيلين المتحرك داخل المشغل
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={settingsDraft.showPlayerWatermark}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              showPlayerWatermark: e.target.checked,
-                            })
-                          }
-                          className="w-5 h-5 accent-amber-400 cursor-pointer"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-zinc-400">موقع الشعار في المشغل</label>
-                        <select
-                          value={settingsDraft.watermarkPosition}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              watermarkPosition:
-                                e.target.value === 'top-left' ? 'top-left' : 'top-right',
-                            })
-                          }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
-                        >
-                          <option value="top-right">أعلى اليمين</option>
-                          <option value="top-left">أعلى اليسار</option>
-                        </select>
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs text-zinc-400">
-                          تبديل شرائح الواجهة تلقائياً (مللي ثانية)
+
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">إظهار الشعار</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.showPlayerWatermark}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                showPlayerWatermark: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600"
+                          />
                         </label>
-                        <input
-                          type="number"
-                          min={3000}
-                          max={20000}
-                          step={500}
-                          value={settingsDraft.heroRotateMs}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              heroRotateMs: Number(e.target.value) || 7000,
-                            })
-                          }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono-nums"
-                        />
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">تشغيل التالي تلقائياً</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.autoPlayNextEpisode}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                autoPlayNextEpisode: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600"
+                          />
+                        </label>
                       </div>
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">الموقع</label>
+                          <select
+                            value={settingsDraft.watermarkPosition}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                watermarkPosition: e.target.value as WatermarkPosition,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                          >
+                            <option value="top-right">أعلى اليمين</option>
+                            <option value="top-left">أعلى اليسار</option>
+                            <option value="bottom-right">أسفل اليمين</option>
+                            <option value="bottom-left">أسفل اليسار</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">الحجم</label>
+                          <select
+                            value={settingsDraft.playerLogoSize || 'md'}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                playerLogoSize: e.target.value as PlayerLogoSize,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                          >
+                            <option value="sm">صغير</option>
+                            <option value="md">متوسط</option>
+                            <option value="lg">كبير</option>
+                            <option value="xl">ضخم (TV)</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">الإطار</label>
+                          <select
+                            value={settingsDraft.playerLogoFrame || 'rounded'}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                playerLogoFrame: e.target.value as PlayerLogoFrame,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                          >
+                            <option value="rounded">حواف ناعمة</option>
+                            <option value="crimson">إطار قرمزي</option>
+                            <option value="circle">دائري</option>
+                            <option value="glass">زجاجي</option>
+                            <option value="none">بدون إطار</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div className="space-y-1">
+                          <label className="text-zinc-400">
+                            السرعة: <span className="font-mono-nums text-rose-300">{settingsDraft.playerLogoSpeed ?? 1}x</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0.4}
+                            max={2.5}
+                            step={0.1}
+                            value={settingsDraft.playerLogoSpeed ?? 1}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                playerLogoSpeed: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-zinc-400">
+                            الشفافية: <span className="font-mono-nums text-rose-300">{Math.round((settingsDraft.playerLogoOpacity ?? 0.95) * 100)}%</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0.25}
+                            max={1}
+                            step={0.05}
+                            value={settingsDraft.playerLogoOpacity ?? 0.95}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                playerLogoOpacity: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Emerging Text Behind Logo Control Panel */}
+                  {(() => {
+                    const lt: LogoTextConfig = settingsDraft.logoText || {
+                      enabled: false,
+                      text: 'ايلين',
+                      effect: 'slide-left',
+                      displayMode: 'repeat',
+                      position: 'left',
+                      durationSeconds: 5,
+                      intervalSeconds: 12,
+                      textColor: '#FFFFFF',
+                      bgStyle: 'glass',
+                      fontSize: 'sm',
+                    };
+                    const patchLt = (p: Partial<LogoTextConfig>) =>
+                      setSettingsDraft({...settingsDraft, logoText: {...lt, ...p}});
+                    return (
+                      <div className="rounded-2xl bg-[#10080A] border border-red-500/25 p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                            <Sliders className="w-4 h-4 text-rose-400" />
+                            <span>النص المتحرك الخارج من خلف الشعار داخل المشغل</span>
+                          </h2>
+                          <label className="inline-flex items-center gap-2 text-xs font-bold text-zinc-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={lt.enabled}
+                              onChange={(e) => patchLt({enabled: e.target.checked})}
+                              className="w-5 h-5 accent-rose-600"
+                            />
+                            <span>{lt.enabled ? 'مفعل' : 'متوقف'}</span>
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div className="md:col-span-2 space-y-1">
+                            <label className="text-xs text-zinc-400">النص الظاهر من خلف الشعار</label>
+                            <input
+                              type="text"
+                              value={lt.text}
+                              onChange={(e) => patchLt({text: e.target.value})}
+                              placeholder="مثال: ايلين • بدون إعلانات"
+                              className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">طريقة الظهور</label>
+                            <select
+                              value={lt.displayMode}
+                              onChange={(e) =>
+                                patchLt({
+                                  displayMode: e.target.value as LogoTextConfig['displayMode'],
+                                })
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="permanent">دائم (ظاهر باستمرار)</option>
+                              <option value="repeat">متكرر كل فترة زمنية</option>
+                              <option value="once">مرة واحدة عند التشغيل</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">جهة الخروج</label>
+                            <select
+                              value={lt.position}
+                              onChange={(e) =>
+                                patchLt({position: e.target.value as LogoTextConfig['position']})
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="left">يسار الشعار</option>
+                              <option value="right">يمين الشعار</option>
+                              <option value="bottom">أسفل الشعار</option>
+                              <option value="top">أعلى الشعار</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                          <div className="lg:col-span-2 space-y-1">
+                            <label className="text-xs text-zinc-400">تأثير خروج النص</label>
+                            <select
+                              value={lt.effect}
+                              onChange={(e) =>
+                                patchLt({effect: e.target.value as LogoTextEffectId})
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              {LOGO_TEXT_EFFECTS.map((ef) => (
+                                <option key={ef.id} value={ef.id}>
+                                  {ef.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">خلفية النص</label>
+                            <select
+                              value={lt.bgStyle}
+                              onChange={(e) =>
+                                patchLt({bgStyle: e.target.value as LogoTextConfig['bgStyle']})
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="glass">زجاجي داكن</option>
+                              <option value="crimson">أحمر سينمائي</option>
+                              <option value="transparent">شفاف</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">حجم الخط</label>
+                            <select
+                              value={lt.fontSize}
+                              onChange={(e) =>
+                                patchLt({fontSize: e.target.value as LogoTextConfig['fontSize']})
+                              }
+                              className="w-full min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="sm">صغير</option>
+                              <option value="md">متوسط</option>
+                              <option value="lg">كبير</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">لون النص</label>
+                            <input
+                              type="color"
+                              value={lt.textColor || '#FFFFFF'}
+                              onChange={(e) => patchLt({textColor: e.target.value})}
+                              className="w-full h-[40px] rounded-xl bg-[#050304] border border-white/10 p-1 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        {lt.displayMode !== 'permanent' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div className="space-y-1">
+                              <label className="text-zinc-400">
+                                مدة البقاء ظاهراً: <span className="font-mono-nums text-rose-300 font-bold">{lt.durationSeconds} ثانية</span>
+                              </label>
+                              <input
+                                type="range"
+                                min={2}
+                                max={30}
+                                value={lt.durationSeconds}
+                                onChange={(e) => patchLt({durationSeconds: Number(e.target.value)})}
+                                className="w-full accent-rose-600"
+                              />
+                            </div>
+                            {lt.displayMode === 'repeat' && (
+                              <div className="space-y-1">
+                                <label className="text-zinc-400">
+                                  التكرار كل: <span className="font-mono-nums text-rose-300 font-bold">{lt.intervalSeconds} ثانية</span>
+                                </label>
+                                <input
+                                  type="range"
+                                  min={5}
+                                  max={120}
+                                  value={lt.intervalSeconds}
+                                  onChange={(e) => patchLt({intervalSeconds: Number(e.target.value)})}
+                                  className="w-full accent-rose-600"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* 108 Animated Player Logo Effects Selector */}
+                  <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h2 className="text-sm sm:text-base font-bold text-white">
+                        مكتبة تأثيرات الشعار المتحركة داخل المشغل ({PLAYER_LOGO_EFFECTS.length} تأثيراً احترافياً)
+                      </h2>
+                      <input
+                        type="search"
+                        value={effectSearch}
+                        onChange={(e) => setEffectSearch(e.target.value)}
+                        placeholder="ابحث في التأثيرات..."
+                        className="w-full sm:w-56 min-h-[38px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEffectCategoryFilter('all')}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                          effectCategoryFilter === 'all'
+                            ? 'bg-red-600 text-white'
+                            : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        الكل ({PLAYER_LOGO_EFFECTS.length})
+                      </button>
+                      {(Object.keys(EFFECT_CATEGORY_LABELS) as LogoEffectCategory[]).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setEffectCategoryFilter(cat)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                            effectCategoryFilter === cat
+                              ? 'bg-red-600 text-white'
+                              : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          {EFFECT_CATEGORY_LABELS[cat]}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 max-h-96 overflow-y-auto pl-1">
+                      {PLAYER_LOGO_EFFECTS.filter((fx) => {
+                        const matchCat =
+                          effectCategoryFilter === 'all' || fx.category === effectCategoryFilter;
+                        const q = effectSearch.trim().toLowerCase();
+                        const matchSearch =
+                          !q ||
+                          fx.name.toLowerCase().includes(q) ||
+                          fx.categoryLabel.toLowerCase().includes(q) ||
+                          fx.id.toLowerCase().includes(q);
+                        return matchCat && matchSearch;
+                      }).map((fx) => {
+                        const selected = (settingsDraft.playerLogoEffect || 'glow-crimson-pulse') === fx.id;
+                        return (
+                          <button
+                            key={fx.id}
+                            type="button"
+                            onClick={() =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                playerLogoEffect: fx.id,
+                              })
+                            }
+                            className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                              selected
+                                ? 'bg-red-600/22 border-red-500 text-white shadow-[0_0_16px_rgba(229,9,20,0.4)]'
+                                : 'bg-[#050304] border-white/[0.07] text-zinc-300 hover:border-red-500/45 hover:text-white'
+                            }`}
+                          >
+                            <p className="text-xs font-bold leading-snug">{fx.name}</p>
+                            <p className="text-[10px] text-zinc-500 mt-0.5">{fx.categoryLabel}</p>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -1340,7 +1798,7 @@ export function AdminDashboard({
                       className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3"
                     >
                       <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-amber-400" />
+                        <Radio className="w-4 h-4 text-rose-400" />
                         <span>تثبيت عمل في المختارات الرئيسية</span>
                       </h2>
                       <input
@@ -1844,40 +2302,120 @@ export function AdminDashboard({
                 </div>
               )}
 
-              {/* TAB 4.5: INTERNAL SILENT ANDROID SERVER BRIDGE */}
+              {/* TAB 4.5: INTERNAL SILENT ANDROID SERVER BRIDGE & PERMANENT X-API-KEY */}
               {activeTab === 'android' && androidDraft && (
                 <div className="space-y-6 animate-view-enter">
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
                     <div>
                       <h1 className="text-xl sm:text-2xl font-bold text-white">
-                        سيرفر الإرسال الصامت لتطبيق الأندرويد
+                        سيرفر الإرسال اللحظي ومفتاح الربط الدائم للأندرويد
                       </h1>
                       <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-                        سيرفر داخلي مدمج لإرسال المسلسلات، الأفلام، الحلقات، الشعارات، وحزم البث بصمت لتطبيق الأندرويد.
+                        مفتاح <span dir="ltr" className="font-mono text-rose-300">X-API-Key</span> واحد دائم غير قابل للتغيير يرسل كل المحتوى والتحديثات لتطبيق الأندرويد لحظياً عبر SSE.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={savingAndroid}
-                      onClick={() => handleSaveAndroidBridge()}
-                      className="btn-cinema-primary inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
-                    >
-                      <Save className="w-4 h-4" />
-                      <span>{savingAndroid ? 'جاري الحفظ...' : 'حفظ إعدادات سيرفر الأندرويد'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={pushingLive}
+                        onClick={handlePushLiveNow}
+                        className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/50 text-rose-200 text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Radio className="w-4 h-4" />
+                        <span>{pushingLive ? 'جاري البث...' : 'إرسال تحديث لحظي للتطبيق الآن'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAndroid}
+                        onClick={() => handleSaveAndroidBridge()}
+                        className="btn-crimson-primary inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>{savingAndroid ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Permanent Immutable X-API-Key Hero Card */}
+                  <div className="rounded-2xl bg-gradient-to-l from-[#1C0609] via-[#120709] to-[#0B0406] border border-rose-500/45 shadow-[0_0_32px_rgba(229,9,20,0.18)] p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="inline-flex items-center gap-2 text-xs font-bold text-rose-400">
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>مفتاح الربط الدائم — واحد فقط غير قابل للتغيير</span>
+                        </div>
+                        <h2 className="text-base sm:text-lg font-extrabold text-white">
+                          X-API-Key الموحّد لمنصة أيلين وتطبيق الأندرويد
+                        </h2>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs font-mono-nums">
+                        <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-bold">
+                          إصدار البيانات #{platformRevision}
+                        </span>
+                        <span className="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 font-bold">
+                          متصل الآن: {liveClients} جهاز
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 p-3 rounded-xl bg-[#050304] border border-rose-500/25">
+                      <code
+                        dir="ltr"
+                        className="flex-1 text-xs sm:text-sm font-mono text-white px-2 py-1.5 break-all select-all"
+                      >
+                        {permanentKey
+                          ? permanentKeyVisible
+                            ? permanentKey
+                            : permanentKeyMeta?.preview || `${permanentKey.slice(0, 12)}••••••••••••••••••••`
+                          : 'جاري التحميل...'}
+                      </code>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPermanentKeyVisible((v) => !v)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-zinc-200 cursor-pointer"
+                        >
+                          {permanentKeyVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          <span>{permanentKeyVisible ? 'إخفاء' : 'إظهار'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!permanentKey}
+                          onClick={handleCopyPermanentKey}
+                          className="btn-crimson-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {keyCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{keyCopied ? 'تم النسخ' : 'نسخ المفتاح'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-zinc-400">
+                      <span>
+                        يُحفظ مشفراً في الخادم ولا يتم تدويره أو تغييره أبداً. يُرسل عبر ترويسة{' '}
+                        <code dir="ltr" className="text-rose-300 font-mono">X-API-Key</code> لجميع نقاط{' '}
+                        <code dir="ltr" className="text-zinc-200 font-mono">/api/android/*</code> و{' '}
+                        <code dir="ltr" className="text-zinc-200 font-mono">/api/v2/*</code>.
+                      </span>
+                      {permanentKeyMeta?.createdAt ? (
+                        <span className="font-mono-nums text-zinc-500">
+                          أُنشئ: {new Date(permanentKeyMeta.createdAt).toLocaleDateString('ar-IQ')}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                     {/* Bridge Config */}
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
-                      <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                    <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-rose-400 flex items-center gap-2">
                         <Radio className="w-4 h-4" />
                         <span>إعدادات الاتصال والمزامنة الصامتة</span>
                       </h2>
 
                       <label className="flex items-center justify-between gap-3 cursor-pointer">
                         <span className="text-xs sm:text-sm text-zinc-200">
-                          تفعيل سيرفر المزامنة الصامت للأندرويد (/api/android)
+                          تفعيل سيرفر المزامنة اللحظي للأندرويد (/api/android)
                         </span>
                         <input
                           type="checkbox"
@@ -1885,7 +2423,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setAndroidDraft({...androidDraft, enabled: e.target.checked})
                           }
-                          className="w-5 h-5 accent-amber-400"
+                          className="w-5 h-5 accent-rose-600"
                         />
                       </label>
 
@@ -1898,7 +2436,7 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setAndroidDraft({...androidDraft, packageName: e.target.value})
                           }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white font-mono"
                         />
                       </div>
 
@@ -1915,11 +2453,11 @@ export function AdminDashboard({
                                 minVersionCode: Number(e.target.value) || 1,
                               })
                             }
-                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono-nums"
+                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white font-mono-nums"
                           />
                         </div>
                         <div className="space-y-1.5">
-                          <label className="text-xs text-zinc-400">دورة المزامنة الصامتة (دقائق)</label>
+                          <label className="text-xs text-zinc-400">دورة المزامنة الاحتياطية (دقائق)</label>
                           <input
                             type="number"
                             min={1}
@@ -1928,10 +2466,10 @@ export function AdminDashboard({
                             onChange={(e) =>
                               setAndroidDraft({
                                 ...androidDraft,
-                                silentSyncIntervalMinutes: Number(e.target.value) || 2,
+                                silentSyncIntervalMinutes: Number(e.target.value) || 1,
                               })
                             }
-                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white font-mono-nums"
+                            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white font-mono-nums"
                           />
                         </div>
                       </div>
@@ -1944,88 +2482,46 @@ export function AdminDashboard({
                           onChange={(e) =>
                             setAndroidDraft({...androidDraft, otaBanner: e.target.value})
                           }
-                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                       </div>
                     </div>
 
-                    {/* Token Security & Live Test */}
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
-                      <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>أمان مفتاح الربط واختبار البث الصامت</span>
+                    {/* Live SSE Stream Info & Sync Tester */}
+                    <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
+                      <h2 className="text-sm font-bold text-rose-400 flex items-center gap-2">
+                        <Radio className="w-4 h-4" />
+                        <span>البث اللحظي واختبار استجابة التطبيق</span>
                       </h2>
 
-                      <label className="flex items-center justify-between gap-3 cursor-pointer">
-                        <span className="text-xs sm:text-sm text-zinc-200">
-                          حماية سيرفر الأندرويد بمفتاح ربط (X-Android-Key)
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={androidDraft.requireToken}
-                          onChange={(e) =>
-                            setAndroidDraft({...androidDraft, requireToken: e.target.checked})
-                          }
-                          className="w-5 h-5 accent-amber-400"
-                        />
-                      </label>
-
-                      <div className="p-3.5 rounded-xl bg-[#07080D] border border-white/[0.07] space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="text-zinc-400">حالة مفتاح الربط:</span>
-                          <span className="font-mono text-emerald-300">
-                            {androidDraft.hasToken
-                              ? `مفعل (${androidDraft.tokenPreview || 'محفوظ بصيغة مشفرة'})`
-                              : 'لم يتم التوليد بعد'}
-                          </span>
+                      <div className="space-y-2 text-xs text-zinc-300">
+                        <div className="p-3 rounded-xl bg-[#050304] border border-white/[0.07] space-y-1">
+                          <p className="text-zinc-400">مسار البث اللحظي (SSE Live Stream)</p>
+                          <p dir="ltr" className="font-mono text-rose-300 break-all">
+                            {`${origin}/api/android/live?includeData=1`}
+                          </p>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={handleRotateAndroidToken}
-                          className="w-full min-h-[40px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-bold text-amber-200 cursor-pointer"
-                        >
-                          توليد / تجديد مفتاح الربط للأندرويد
-                        </button>
-
-                        {generatedAndroidToken && (
-                          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
-                            <p className="text-[11px] font-bold text-emerald-300">
-                              انسخ المفتاح الآن — يظهر مرة واحدة فقط لحمايتك:
-                            </p>
-                            <div className="flex items-center gap-2">
-                              <code dir="ltr" className="text-xs text-white font-mono break-all flex-1">
-                                {generatedAndroidToken}
-                              </code>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(generatedAndroidToken);
-                                  showToast('ok', 'تم نسخ مفتاح الربط');
-                                }}
-                                className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white shrink-0 cursor-pointer"
-                                aria-label="نسخ المفتاح"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                        <div className="p-3 rounded-xl bg-[#050304] border border-white/[0.07] space-y-1">
+                          <p className="text-zinc-400">مسار المزامنة الصامتة الكاملة</p>
+                          <p dir="ltr" className="font-mono text-zinc-200 break-all">
+                            {`${origin}/api/android/silent-sync`}
+                          </p>
+                        </div>
                       </div>
 
                       <div className="space-y-2.5 pt-1">
                         <button
                           type="button"
-                          disabled={testingAndroidSync}
+                          disabled={testingAndroidSync || !permanentKey}
                           onClick={handleTestAndroidSilentSync}
-                          className="w-full min-h-[42px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-50"
+                          className="w-full min-h-[42px] rounded-xl bg-white/[0.07] hover:bg-rose-600/20 border border-white/10 hover:border-rose-500/40 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-50"
                         >
-                          {testingAndroidSync ? 'جاري اختبار المزامنة...' : 'اختبار إرسال المحتوى الصامت الآن'}
+                          {testingAndroidSync ? 'جاري اختبار المزامنة...' : 'اختبار إرسال المحتوى بالمفتاح الدائم'}
                         </button>
 
                         {androidTestPreview && (
-                          <div className="p-3 rounded-xl bg-[#07080D] border border-emerald-500/30 text-xs text-zinc-300 font-mono-nums flex flex-wrap gap-3">
-                            <span>الإصدار: {androidTestPreview.revision}</span>
+                          <div className="p-3 rounded-xl bg-[#050304] border border-emerald-500/35 text-xs text-zinc-300 font-mono-nums flex flex-wrap gap-3">
+                            <span>الإصدار: #{androidTestPreview.revision}</span>
                             <span>· حلقات: {androidTestPreview.latestCount}</span>
                             <span>· أفلام: {androidTestPreview.moviesCount}</span>
                             <span>· مسلسلات: {androidTestPreview.seriesCount}</span>
@@ -2037,7 +2533,7 @@ export function AdminDashboard({
                   </div>
 
                   {/* Direct Android Project Files Download */}
-                  <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                  <div className="rounded-2xl bg-[#10080A] border border-white/[0.08] p-5 space-y-4">
                     <h2 className="text-sm sm:text-base font-bold text-white">
                       ملفات ربط الأندرويد الجاهزة والمحدثة تلقائياً
                     </h2>
@@ -2045,7 +2541,7 @@ export function AdminDashboard({
                       {[
                         {
                           title: 'EilinSilentSyncWorker.kt',
-                          desc: 'مزامنة خلفية صامتة مع WorkManager',
+                          desc: 'مزامنة خلفية + مستمع SSE لحظي بمفتاح X-API-Key',
                           href: `${origin}/api/android/sdk/EilinSilentSyncWorker.kt?download=1`,
                         },
                         {
@@ -2063,10 +2559,10 @@ export function AdminDashboard({
                           key={f.title}
                           href={f.href}
                           download={f.title}
-                          className="p-4 rounded-xl bg-[#07080D] border border-white/[0.07] hover:border-amber-400/50 transition-all flex items-center justify-between gap-3"
+                          className="p-4 rounded-xl bg-[#050304] border border-white/[0.08] hover:border-rose-500/55 transition-all flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0">
-                            <p dir="ltr" className="text-xs sm:text-sm font-bold text-amber-300 truncate">
+                            <p dir="ltr" className="text-xs sm:text-sm font-bold text-rose-300 truncate">
                               {f.title}
                             </p>
                             <p className="text-xs text-zinc-400 mt-1">{f.desc}</p>
@@ -2082,7 +2578,7 @@ export function AdminDashboard({
               {/* TAB 5: APP INTEGRATION & HIDDEN API v2 PORTAL */}
               {activeTab === 'integration' && (
                 <div className="space-y-6 animate-view-enter">
-                  <ApiDocsView embedded />
+                  <ApiDocsView embedded permanentApiKey={permanentKey} />
                 </div>
               )}
 

@@ -95,16 +95,65 @@ export interface WatchHistoryItem {
   updatedAt: number;
 }
 
+export interface WatchedEpisodeEntry {
+  url: string;
+  title: string;
+  seriesUrl?: string;
+  episodeNumber?: string;
+  watched: boolean;
+  updatedAt: number;
+}
+
+export type WatermarkPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
+export type PlayerLogoSize = 'sm' | 'md' | 'lg' | 'xl';
+export type PlayerLogoFrame = 'none' | 'rounded' | 'circle' | 'glass' | 'crimson';
+export type IntroEffect = 'cinema-zoom' | 'crimson-burst' | 'focus-reveal' | 'anamorphic-rise';
+
+export type LogoTextEffectId =
+  | 'slide-left'
+  | 'slide-right'
+  | 'unfold-horizontal'
+  | 'blur-emerge'
+  | 'glow-sweep'
+  | 'rise-up'
+  | 'drop-down'
+  | 'zoom-reveal'
+  | 'typewriter'
+  | 'marquee-loop'
+  | 'cinema-fade'
+  | 'letter-spread';
+
+export interface LogoTextConfig {
+  enabled: boolean;
+  text: string;
+  effect: LogoTextEffectId;
+  displayMode: 'once' | 'repeat' | 'permanent';
+  position: 'left' | 'right' | 'bottom' | 'top';
+  durationSeconds: number;
+  intervalSeconds: number;
+  textColor: string;
+  bgStyle: 'glass' | 'crimson' | 'transparent';
+  fontSize: 'sm' | 'md' | 'lg';
+}
+
 export interface SiteSettings {
   siteName: string;
   tagline: string;
+  logoUrl?: string;
   introEnabled: boolean;
   introDurationMs: number;
   introSubtitle: string;
+  introEffect?: IntroEffect;
   heroRotateMs: number;
   autoPlayNextEpisode: boolean;
   showPlayerWatermark: boolean;
-  watermarkPosition: 'top-right' | 'top-left';
+  watermarkPosition: WatermarkPosition;
+  playerLogoEffect?: string;
+  playerLogoSpeed?: number;
+  playerLogoSize?: PlayerLogoSize;
+  playerLogoOpacity?: number;
+  playerLogoFrame?: PlayerLogoFrame;
+  logoText?: LogoTextConfig;
   syncIntervalMinutes: number;
   disabledServers: string[];
   serverOrder: string[];

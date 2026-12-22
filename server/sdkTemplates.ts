@@ -14,8 +14,8 @@ export function renderSdkTemplate(
 ): {filename: string; contentType: string; content: string} {
   const baseUrl = `${origin}${apiVersionPath}`;
   const authNote = requiresApiKey
-    ? `Send header: X-API-Key: <YOUR_EILIN_API_KEY>`
-    : `Public read access enabled (optional X-API-Key if configured in Secrets)`;
+    ? `Send permanent header: X-API-Key: <PERMANENT_KEY_FROM_EILEEN_ADMIN>`
+    : `Send header: X-API-Key: <PERMANENT_KEY_FROM_EILEEN_ADMIN>`;
 
   if (fileId === 'eilin-app-config.json') {
     const manifest = {
@@ -43,14 +43,14 @@ export function renderSdkTemplate(
       },
       player: {
         embedUrlTemplate: `${origin}/?embed=1&id={id}`,
-        watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
         supportsHls: true,
         supportsMp4: true,
         supportsAdFreeEmbed: true,
       },
       assets: {
-        logoUrl: `${origin}/assets/eilin-logo-cutout.png`,
-        watermarkLogoUrl: `${origin}/assets/eilin-logo-cutout.png`,
+        logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         faviconUrl: `${origin}/favicon.ico`,
@@ -775,7 +775,11 @@ interface EilinAndroidBridgeService {
 }
 
 object EilinOkHttpFactory {
-    fun buildClient(apiKey: String? = null, androidBridgeKey: String? = null): OkHttpClient =
+    /**
+     * Pass the single PERMANENT X-API-Key copied once from the hidden /eileen admin dashboard.
+     * It is automatically sent to BOTH /api/v2/* and /api/android/* endpoints.
+     */
+    fun buildClient(permanentApiKey: String): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -783,12 +787,7 @@ object EilinOkHttpFactory {
             .addInterceptor { chain ->
                 val reqBuilder = chain.request().newBuilder()
                     .header("Accept", "application/json")
-                if (!apiKey.isNullOrBlank()) {
-                    reqBuilder.header("X-API-Key", apiKey)
-                }
-                if (!androidBridgeKey.isNullOrBlank()) {
-                    reqBuilder.header("X-Android-Key", androidBridgeKey)
-                }
+                    .header("X-API-Key", permanentApiKey.trim())
                 chain.proceed(reqBuilder.build())
             }
             .build()
@@ -915,11 +914,12 @@ public final class EilinAPIClient {
 - **للمشغلات الأصلية (ExoPlayer / AVPlayer / media_kit)**: استخدم \`GET ${baseUrl}/watch/{id}?includeStreams=1\` أو \`GET ${baseUrl}/stream/{id}\`؛ وستحصل على \`bestDirectStream\` وجميع السيرفرات مع \`headers\` و \`playerBrand.watermarkLogoUrl\`.
 - **لتضمين مشغل أيلين الجاهز بشعاره وسيرفراته مباشرة داخل WebView**: افتح \`${origin}/?embed=1&id={id}\` (موجود داخل حقل \`embedPlayerUrl\` في كل حلقة وفيلم).
 
-## 4. سيرفر المزامنة الصامت المدمج للأندرويد (\`/api/android/*\`)
+## 4. سيرفر المزامنة الصامت المدمج للأندرويد ومفتاح X-API-Key الدائم (\`/api/android/*\`)
+- **مفتاح واحد دائم غير قابل للتغيير**: انسخ \`X-API-Key\` مرة واحدة من تبويب **سيرفر الأندرويد الصامت** داخل \`/eileen\` واستخدمه في كافة طلبات \`/api/v2/*\` و \`/api/android/*\`.
 - \`GET ${origin}/api/android/silent-sync?since={revision}\` — يرجع \`changed: false\` عند عدم وجود تحديثات، أو يرسل الكتالوج الكامل (مع \`customSections\` الخالية من التكرار والشعارات) فور تغير المحتوى.
-- \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت.
+- \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت (أضف \`?includeData=1\` لاستلام البيانات مباشرة داخل الحدث).
 - \`GET ${origin}/api/android/stream-bundle/{id}\` — يجلب تفاصيل الحلقة + كافة سيرفرات البث وترويسات التشغيل في طلب واحد.
-- ملفات الأندرويد الجاهزة: \`EilinSilentSyncWorker.kt\` و \`eilin-android-config.json\` من تبويب سيرفر الأندرويد داخل لوحة التحكم.
+- ملفات الأندرويد الجاهزة: \`EilinSilentSyncWorker.kt\` (يدعم المزامنة بالخلفية + الاستماع اللحظي \`startRealtimeListener\`) و \`eilin-android-config.json\`.
 
 ## 5. ملفات الربط الجاهزة للتحميل (v2.0)
 - ملف الإعدادات والروابط الشامل JSON: \`${baseUrl}/sdk/eilin-app-config.json\`
