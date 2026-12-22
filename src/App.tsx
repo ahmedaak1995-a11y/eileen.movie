@@ -11,6 +11,8 @@ import {
   ChevronRight,
   Clapperboard,
   Cloud,
+  Download,
+  ExternalLink,
   Film,
   Heart,
   Home,
@@ -19,7 +21,9 @@ import {
   LogOut,
   Menu,
   Play,
+  RefreshCw,
   Search,
+  Smartphone,
   Tv,
   User as UserIcon,
   X,
@@ -68,6 +72,7 @@ import {
 type ViewState =
   | {kind: 'home'}
   | {kind: 'favorites'}
+  | {kind: 'download'}
   | {kind: 'catalog'; category: 'latest' | 'series' | 'movies' | 'archive'; title: string; page: number}
   | {kind: 'series'; url: string; fallbackItem?: MediaItem}
   | {kind: 'watch'; url: string; fallbackItem?: MediaItem};
@@ -75,6 +80,7 @@ type ViewState =
 const HISTORY_STORAGE_KEY = 'eilin_watch_history_v1';
 const FAVORITES_STORAGE_KEY = 'eilin_favorites_v1';
 const WATCHED_STORAGE_KEY = 'eilin_watched_episodes_v1';
+const APP_DOWNLOAD_URL = 'https://betadrop.app/i/fbzgTH';
 
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'ايلين',
@@ -1024,6 +1030,13 @@ export default function App() {
                 active: view.kind === 'favorites',
                 onClick: () => navigateTo({kind: 'favorites'}),
               },
+              {
+                key: 'download',
+                label: 'التطبيق',
+                icon: Download,
+                active: view.kind === 'download',
+                onClick: () => navigateTo({kind: 'download'}),
+              },
             ].map((nav) => {
               const Icon = nav.icon;
               return (
@@ -1173,6 +1186,13 @@ export default function App() {
                 active: view.kind === 'favorites',
                 onClick: () => navigateTo({kind: 'favorites'}),
               },
+              {
+                key: 'download',
+                label: 'تحميل التطبيق',
+                icon: Download,
+                active: view.kind === 'download',
+                onClick: () => navigateTo({kind: 'download'}),
+              },
             ].map((nav) => {
               const Icon = nav.icon;
               return (
@@ -1314,6 +1334,7 @@ export default function App() {
                   {label: 'الأفلام المترجمة', icon: Film, onClick: () => navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1}), active: view.kind === 'catalog' && view.category === 'movies'},
                   {label: 'مسلسلات كاملة', icon: Layers, onClick: () => navigateTo({kind: 'catalog', category: 'archive', title: 'مسلسلات كاملة', page: 1}), active: view.kind === 'catalog' && view.category === 'archive'},
                   {label: 'المفضلة', icon: Heart, onClick: () => navigateTo({kind: 'favorites'}), active: view.kind === 'favorites'},
+                  {label: 'تحميل التطبيق', icon: Download, onClick: () => navigateTo({kind: 'download'}), active: view.kind === 'download'},
                 ].map((item) => {
                   const Icon = item.icon;
                   return (
@@ -1674,6 +1695,63 @@ export default function App() {
               />
             )}
 
+            {/* Download App Section (Right after Favorites — matching site Obsidian & Crimson design) */}
+            <RevealSection className="px-4 sm:px-6 lg:px-8 max-w-[1880px] mx-auto">
+              <div className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-[#1C070B] via-[#110608] to-[#0B0406] border border-red-500/30 shadow-[0_20px_54px_-24px_rgba(229,9,20,0.55)] p-5 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-5">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-16 -right-16 w-56 h-56 rounded-full bg-red-600/20 blur-3xl"
+                />
+                <div className="relative z-10 flex flex-col sm:flex-row items-center gap-4 sm:gap-5 text-center sm:text-right">
+                  <a
+                    href={APP_DOWNLOAD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="تحميل تطبيق ايلين"
+                    className="tv-focusable group relative shrink-0 rounded-[1.5rem] p-1 bg-gradient-to-br from-[#FF2A38] via-[#7A0008] to-[#FF1E2D]/70 shadow-[0_14px_34px_-8px_rgba(229,9,20,0.75)] transition-transform duration-200 hover:scale-105 active:scale-95 overflow-hidden"
+                  >
+                    <img
+                      src={siteSettings.logoUrl || EILIN_LOGO_URL}
+                      alt={siteSettings.siteName || 'ايلين'}
+                      className="w-20 h-20 sm:w-24 sm:h-24 aspect-square rounded-[1.2rem] object-cover block"
+                      referrerPolicy="no-referrer"
+                    />
+                    <span className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center">
+                      <Download className="w-7 h-7 text-white opacity-0 group-hover:opacity-100 drop-shadow-lg transition-opacity" />
+                    </span>
+                  </a>
+                  <div className="space-y-1.5">
+                    <h2 className="text-lg sm:text-2xl font-extrabold text-white flex items-center justify-center sm:justify-start gap-2">
+                      <Download className="w-5 h-5 text-[#FF2A38]" />
+                      <span>تحميل تطبيق {siteSettings.siteName || 'ايلين'}</span>
+                    </h2>
+                    <p className="text-xs sm:text-sm text-zinc-300 max-w-xl leading-relaxed">
+                      اضغط على أيقونة {siteSettings.siteName || 'ايلين'} لفتح صفحة التحميل المباشرة والاستمتاع بكامل المسلسلات والأفلام مع تحديث تلقائي دائم.
+                    </p>
+                  </div>
+                </div>
+                <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+                  <a
+                    href={APP_DOWNLOAD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 min-h-[44px] px-6 py-2.5 rounded-full bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm shadow-[0_10px_28px_-6px_rgba(229,9,20,0.75)]"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>صفحة التحميل</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo({kind: 'download'})}
+                    className="tv-focusable btn-cinema-glass inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-zinc-200 font-semibold text-xs sm:text-sm cursor-pointer"
+                  >
+                    <span>التفاصيل</span>
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </RevealSection>
+
             {/* Main Live Catalog Carousels */}
             {homeLoading ? (
               <div className="px-4 sm:px-6 lg:px-8 max-w-[1880px] mx-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
@@ -1827,6 +1905,121 @@ export default function App() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* DOWNLOAD APP VIEW */}
+        {view.kind === 'download' && (
+          <div
+            key="view-download"
+            className="animate-view-enter max-w-[1880px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6"
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-red-500/20 pb-4">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={goBack}
+                  aria-label="رجوع"
+                  className="tv-focusable min-w-[42px] min-h-[42px] rounded-xl bg-[#130709] border border-red-500/30 flex items-center justify-center text-white hover:border-red-400 cursor-pointer"
+                >
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+                <div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5">
+                    <Download className="w-6 h-6 text-[#FF1E2D]" />
+                    <span>تحميل تطبيق {siteSettings.siteName || 'ايلين'}</span>
+                  </h1>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+                    النسخة الرسمية لأجهزة أندرويد والأجهزة اللوحية والتلفزيون الذكي
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#1A060A] via-[#0F0507] to-[#080304] border border-red-500/30 shadow-[0_24px_70px_-20px_rgba(229,9,20,0.5)] p-7 sm:p-12 text-center space-y-6">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[min(90vw,540px)] h-56 rounded-full bg-red-600/22 blur-3xl"
+              />
+
+              {/* Clickable Official Site Icon linking directly to BetaDrop download page */}
+              <div className="relative z-10 flex flex-col items-center gap-4">
+                <a
+                  href={APP_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="اضغط على أيقونة ايلين لفتح صفحة تحميل التطبيق"
+                  className="tv-focusable group relative rounded-[2rem] sm:rounded-[2.4rem] p-1.5 bg-gradient-to-br from-[#FF3040] via-[#7A0008] to-[#FF1E2D]/70 shadow-[0_22px_60px_-10px_rgba(229,9,20,0.8)] transition-all duration-300 hover:scale-105 active:scale-95 overflow-hidden"
+                >
+                  <img
+                    src={siteSettings.logoUrl || EILIN_LOGO_URL}
+                    alt={siteSettings.siteName || 'ايلين'}
+                    className="w-36 h-36 sm:w-44 sm:h-44 aspect-square rounded-[1.65rem] sm:rounded-[2rem] object-cover block"
+                    referrerPolicy="no-referrer"
+                  />
+                  <span className="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-colors flex flex-col items-center justify-center gap-1.5">
+                    <Download className="w-10 h-10 text-white opacity-0 group-hover:opacity-100 drop-shadow-xl transition-opacity" />
+                    <span className="text-xs font-extrabold text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                      اضغط للتحميل
+                    </span>
+                  </span>
+                </a>
+
+                <div className="space-y-2 max-w-xl">
+                  <h2 className="text-xl sm:text-3xl font-extrabold text-white">
+                    اضغط على الأيقونة للتحميل المباشر
+                  </h2>
+                  <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                    ينقلك النقر على أيقونة {siteSettings.siteName || 'ايلين'} مباشرة إلى صفحة تنزيل التطبيق الرسمية، مع نفس المكتبة والمشغل والتحديث التلقائي لكل الحلقات والأفلام الجديدة.
+                  </p>
+                </div>
+
+                <a
+                  href={APP_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="tv-focusable btn-crimson-primary inline-flex items-center gap-2.5 min-h-[48px] px-8 py-3 rounded-full bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-extrabold text-sm sm:text-base shadow-[0_14px_36px_-8px_rgba(229,9,20,0.8)]"
+                >
+                  <Download className="w-5 h-5" />
+                  <span>فتح صفحة التحميل الآن</span>
+                  <ExternalLink className="w-4 h-4 opacity-85" />
+                </a>
+              </div>
+
+              <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 max-w-4xl mx-auto pt-4">
+                {[
+                  {
+                    icon: Smartphone,
+                    title: 'متوافق مع جميع الأجهزة',
+                    desc: 'هواتف أندرويد والأجهزة اللوحية وشاشات التلفزيون الذكية.',
+                  },
+                  {
+                    icon: RefreshCw,
+                    title: 'تحديث تلقائي مستمر',
+                    desc: 'كل حلقة أو فيلم يضاف للمنصة يظهر تلقائياً داخل التطبيق.',
+                  },
+                  {
+                    icon: Play,
+                    title: 'مشاهدة سريعة وجودة عالية',
+                    desc: 'نفس مشغل ايلين الاحترافي بدعم متعدد السيرفرات والدقات.',
+                  },
+                ].map((feat) => {
+                  const FeatIcon = feat.icon;
+                  return (
+                    <div
+                      key={feat.title}
+                      className="rounded-2xl bg-[#0D0507]/90 border border-red-500/20 p-4 sm:p-5 text-center space-y-2"
+                    >
+                      <div className="w-11 h-11 mx-auto rounded-xl bg-red-600/20 border border-red-500/35 flex items-center justify-center text-[#FF2A38]">
+                        <FeatIcon className="w-5 h-5" />
+                      </div>
+                      <h3 className="text-sm font-bold text-white">{feat.title}</h3>
+                      <p className="text-xs text-zinc-400 leading-relaxed">{feat.desc}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 
@@ -2401,10 +2594,10 @@ export default function App() {
         </button>
       )}
 
-      {/* Mobile 5-Tab Glowing Crimson Bottom Bar (Matches Screenshot #1) */}
+      {/* Mobile 6-Tab Glowing Crimson Bottom Bar */}
       <nav
         aria-label="التنقل السريع"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-[#070304]/96 backdrop-blur-xl border-t border-red-500/30 grid grid-cols-5 items-stretch"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-[#070304]/96 backdrop-blur-xl border-t border-red-500/30 grid grid-cols-6 items-stretch"
       >
         {[
           {
@@ -2445,6 +2638,13 @@ export default function App() {
             active: view.kind === 'favorites',
             onClick: () => navigateTo({kind: 'favorites'}),
           },
+          {
+            key: 'download',
+            label: 'التطبيق',
+            icon: Download,
+            active: view.kind === 'download',
+            onClick: () => navigateTo({kind: 'download'}),
+          },
         ].map((tab) => {
           const Icon = tab.icon;
           return (
@@ -2452,7 +2652,7 @@ export default function App() {
               key={tab.key}
               type="button"
               onClick={tab.onClick}
-              className={`tv-focusable relative flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+              className={`tv-focusable relative flex flex-col items-center justify-center gap-0.5 px-0.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                 tab.active
                   ? 'text-white bg-gradient-to-t from-[#6E0007]/85 via-[#B8000B]/45 to-transparent'
                   : 'text-zinc-300 hover:text-white'
@@ -2462,7 +2662,7 @@ export default function App() {
                 <span className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF1E2D] shadow-[0_0_12px_#FF1E2D]" />
               )}
               <Icon className={`w-5 h-5 ${tab.active ? 'text-[#FF2A38] drop-shadow-[0_0_8px_rgba(255,30,45,0.8)]' : ''}`} />
-              <span className="text-[11px] font-bold">{tab.label}</span>
+              <span className="text-[10px] sm:text-[11px] font-bold truncate max-w-full">{tab.label}</span>
             </button>
           );
         })}
