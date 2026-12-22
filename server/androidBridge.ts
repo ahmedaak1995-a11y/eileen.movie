@@ -141,7 +141,7 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
 
-    res.setHeader('X-Eilin-Android-Bridge', '3.0');
+    res.setHeader('X-Eilin-Android-Bridge', '3.1');
     res.setHeader('X-Eilin-Auth-Mode', 'permanent-x-api-key');
 
     // Only reflect same-origin when key-based auth is active (never wildcard on authenticated routes)
@@ -210,6 +210,7 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
               packageName: bridge.packageName,
               siteName: settings.siteName,
               baseUrl: `${origin}/api/android/`,
+              apiV3BaseUrl: `${origin}/api/v3/`,
               apiV2BaseUrl: `${origin}/api/v2/`,
               silentSyncUrl: `${origin}/api/android/silent-sync`,
               liveSseUrl: `${origin}/api/android/live`,
@@ -409,17 +410,35 @@ class EilinSilentSyncWorker(
       branding: {
         siteName: settings.siteName,
         tagline: settings.tagline,
-        logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
-        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        logoUrl:
+          makeAbs(origin, settings.logoUrl) ||
+          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        watermarkLogoUrl:
+          makeAbs(origin, settings.logoUrl) ||
+          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
+      },
+      intro: {
+        enabled: settings.introEnabled,
+        durationMs: settings.introDurationMs,
+        subtitle: settings.introSubtitle,
+        effect: settings.introEffect || 'cinema-zoom',
       },
       player: {
         autoPlayNextEpisode: settings.autoPlayNextEpisode,
         showWatermark: settings.showPlayerWatermark,
         watermarkPosition: settings.watermarkPosition,
-        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        watermarkLogoUrl:
+          makeAbs(origin, settings.logoUrl) ||
+          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        logoEffect: settings.playerLogoEffect || 'cinema-pulse',
+        logoSpeed: settings.playerLogoSpeed ?? 1,
+        logoSize: settings.playerLogoSize || 'md',
+        logoOpacity: settings.playerLogoOpacity ?? 0.92,
+        logoFrame: settings.playerLogoFrame || 'rounded',
+        logoText: settings.logoText || null,
         embedUrlTemplate: `${origin}/?embed=1&id={id}`,
       },
       theme: {
@@ -622,9 +641,17 @@ class EilinSilentSyncWorker(
           episodes: detail.episodes.map((ep) => formatAndroidItem(ep, origin)),
           embedPlayerUrl: `${origin}/?embed=1&id=${encodeURIComponent(Buffer.from(detail.url).toString('base64url'))}`,
           playerBrand: {
-            watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+            watermarkLogoUrl:
+              makeAbs(origin, settings.logoUrl) ||
+              `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
             showWatermark: settings.showPlayerWatermark,
             watermarkPosition: settings.watermarkPosition,
+            logoEffect: settings.playerLogoEffect || 'cinema-pulse',
+            logoSpeed: settings.playerLogoSpeed ?? 1,
+            logoSize: settings.playerLogoSize || 'md',
+            logoOpacity: settings.playerLogoOpacity ?? 0.92,
+            logoFrame: settings.playerLogoFrame || 'rounded',
+            logoText: settings.logoText || null,
             autoPlayNextEpisode: settings.autoPlayNextEpisode,
           },
           primary: bestDirect || streams[0] || null,

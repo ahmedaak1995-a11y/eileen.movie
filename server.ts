@@ -1512,7 +1512,7 @@ async function createServer() {
   // Initialize the single permanent immutable X-API-Key once on server boot
   ensurePermanentApiKey();
 
-  // External Mobile & TV App Content API (v2 latest + v1 compatible alias)
+  // External Mobile & TV App Content API (v3.0.0 OpenAPI 3.1.1 latest + v2/v1 compatible aliases)
   const contentApiRouter = createApiV1Router({
     isAllowedQesehUrl,
     loadHomeCatalog,
@@ -1526,6 +1526,7 @@ async function createServer() {
     verifyPermanentApiKey,
     subscribePlatformUpdates,
   });
+  app.use('/api/v3', contentApiRouter);
   app.use('/api/v2', contentApiRouter);
   app.use('/api/v1', contentApiRouter);
 
@@ -2123,6 +2124,22 @@ async function createServer() {
   });
 
   const httpServer = http.createServer(app);
+
+  // Return structured JSON 404 for unknown /api/* routes instead of index.html
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      ok: false,
+      type: 'https://eilin.app/errors/not-found',
+      title: 'Endpoint Not Found',
+      status: 404,
+      detail: `API route not found: ${req.method} ${req.originalUrl}`,
+      error: {
+        code: 'API_NOT_FOUND',
+        message: 'المسار المطلوب غير موجود في الواجهة البرمجية.',
+        retryable: false,
+      },
+    });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const {createServer: createViteServer} = await import('vite');

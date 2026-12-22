@@ -10,7 +10,7 @@ export function renderSdkTemplate(
   fileId: SdkTemplateId,
   origin: string,
   requiresApiKey: boolean,
-  apiVersionPath: '/api/v2' | '/api/v1' = '/api/v2',
+  apiVersionPath: '/api/v3' | '/api/v2' | '/api/v1' = '/api/v3',
 ): {filename: string; contentType: string; content: string} {
   const baseUrl = `${origin}${apiVersionPath}`;
   const authNote = requiresApiKey
@@ -20,8 +20,10 @@ export function renderSdkTemplate(
   if (fileId === 'eilin-app-config.json') {
     const manifest = {
       name: 'Eilin App Integration Config',
-      apiVersion: '2.0.0',
+      apiVersion: '3.0.0',
+      openApiVersion: '3.1.1',
       baseUrl,
+      compatibleAliases: [`${origin}/api/v2`, `${origin}/api/v1`],
       legacyBaseUrl: `${origin}/api/v1`,
       authRequired: requiresApiKey,
       authHeader: requiresApiKey ? 'X-API-Key' : null,
@@ -777,7 +779,7 @@ interface EilinAndroidBridgeService {
 object EilinOkHttpFactory {
     /**
      * Pass the single PERMANENT X-API-Key copied once from the hidden /eileen admin dashboard.
-     * It is automatically sent to BOTH /api/v2/* and /api/android/* endpoints.
+     * It is automatically sent to /api/v3/*, /api/v2/*, and /api/android/* endpoints.
      */
     fun buildClient(permanentApiKey: String): OkHttpClient =
         OkHttpClient.Builder()
@@ -894,11 +896,11 @@ public final class EilinAPIClient {
   return {
     filename: 'integration-guide.md',
     contentType: 'text/markdown; charset=utf-8',
-    content: `# دليل ربط التطبيق الخارجي مع منصة أيلين (Eilin API v2.0)
+    content: `# دليل ربط التطبيق الخارجي مع منصة ايلين (Eilin API v3.0.0 · OpenAPI 3.1.1)
 
-- **Base URL (Latest v2)**: \`${baseUrl}\`
-- **Legacy Compatible Alias (v1)**: \`${origin}/api/v1\`
-- **OpenAPI 3.1 Spec**: \`${baseUrl}/openapi.json\`
+- **Base URL (Latest v3)**: \`${baseUrl}\`
+- **Compatible Aliases**: \`${origin}/api/v2\` · \`${origin}/api/v1\`
+- **OpenAPI 3.1.1 Spec**: \`${baseUrl}/openapi.json\`
 - **Live SSE Auto-Updates**: \`${baseUrl}/updates\`
 - **Authentication**: ${authNote}
 
@@ -912,16 +914,16 @@ public final class EilinAPIClient {
 
 ## 3. المشغل، الشعار المائي، وجميع سيرفرات البث الخالية من الإعلانات
 - **للمشغلات الأصلية (ExoPlayer / AVPlayer / media_kit)**: استخدم \`GET ${baseUrl}/watch/{id}?includeStreams=1\` أو \`GET ${baseUrl}/stream/{id}\`؛ وستحصل على \`bestDirectStream\` وجميع السيرفرات مع \`headers\` و \`playerBrand.watermarkLogoUrl\`.
-- **لتضمين مشغل أيلين الجاهز بشعاره وسيرفراته مباشرة داخل WebView**: افتح \`${origin}/?embed=1&id={id}\` (موجود داخل حقل \`embedPlayerUrl\` في كل حلقة وفيلم).
+- **لتضمين مشغل ايلين الجاهز بشعاره وسيرفراته مباشرة داخل WebView**: افتح \`${origin}/?embed=1&id={id}\` (موجود داخل حقل \`embedPlayerUrl\` في كل حلقة وفيلم).
 
 ## 4. سيرفر المزامنة الصامت المدمج للأندرويد ومفتاح X-API-Key الدائم (\`/api/android/*\`)
-- **مفتاح واحد دائم غير قابل للتغيير**: انسخ \`X-API-Key\` مرة واحدة من تبويب **سيرفر الأندرويد الصامت** داخل \`/eileen\` واستخدمه في كافة طلبات \`/api/v2/*\` و \`/api/android/*\`.
+- **مفتاح واحد دائم غير قابل للتغيير**: انسخ \`X-API-Key\` مرة واحدة من تبويب **سيرفر الأندرويد الصامت** داخل \`/eileen\` واستخدمه في كافة طلبات \`/api/v3/*\` و \`/api/v2/*\` و \`/api/android/*\`.
 - \`GET ${origin}/api/android/silent-sync?since={revision}\` — يرجع \`changed: false\` عند عدم وجود تحديثات، أو يرسل الكتالوج الكامل (مع \`customSections\` الخالية من التكرار والشعارات) فور تغير المحتوى.
 - \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت (أضف \`?includeData=1\` لاستلام البيانات مباشرة داخل الحدث).
 - \`GET ${origin}/api/android/stream-bundle/{id}\` — يجلب تفاصيل الحلقة + كافة سيرفرات البث وترويسات التشغيل في طلب واحد.
 - ملفات الأندرويد الجاهزة: \`EilinSilentSyncWorker.kt\` (يدعم المزامنة بالخلفية + الاستماع اللحظي \`startRealtimeListener\`) و \`eilin-android-config.json\`.
 
-## 5. ملفات الربط الجاهزة للتحميل (v2.0)
+## 5. ملفات الربط الجاهزة للتحميل (v3.0.0)
 - ملف الإعدادات والروابط الشامل JSON: \`${baseUrl}/sdk/eilin-app-config.json\`
 - TypeScript / React Native: \`${baseUrl}/sdk/eilin-client.ts\`
 - Flutter / Dart: \`${baseUrl}/sdk/eilin_api_client.dart\`

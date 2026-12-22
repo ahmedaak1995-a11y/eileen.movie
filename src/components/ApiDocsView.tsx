@@ -31,13 +31,13 @@ type CodeLang = 'flutter' | 'kotlin' | 'swift' | 'js';
 
 export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: ApiDocsViewProps) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const baseUrl = `${origin}/api/v2`;
+  const baseUrl = `${origin}/api/v3`;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sampleSeriesId, setSampleSeriesId] = useState<string>('');
   const [sampleWatchId, setSampleWatchId] = useState<string>('');
   const [activeEndpointId, setActiveEndpointId] = useState<string>('bootstrap');
-  const [testUrl, setTestUrl] = useState<string>('/api/v2/bootstrap');
+  const [testUrl, setTestUrl] = useState<string>('/api/v3/bootstrap');
   const [testApiKey, setTestApiKey] = useState<string>(permanentApiKey);
   const [testLoading, setTestLoading] = useState(false);
   const [testResponse, setTestResponse] = useState<string>('');
@@ -55,7 +55,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
     const headers: Record<string, string> = {};
     if (testApiKey.trim()) headers['X-API-Key'] = testApiKey.trim();
 
-    fetch('/api/v2/home', {headers})
+    fetch('/api/v3/home', {headers})
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (!active || !json?.ok || !json?.data) return;
@@ -75,8 +75,8 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
       id: 'bootstrap',
       method: 'GET',
       path: '/bootstrap',
-      title: 'إقلاع التطبيق في طلب واحد (جديد v2)',
-      description: 'يجلب إعدادات المنصة والهوية البصرية + محتوى الصفحة الرئيسية بالكامل في طلب واحد.',
+      title: 'إقلاع التطبيق في طلب واحد (v3)',
+      description: 'يجلب إعدادات المنصة والشعار ومؤثرات المشغل + محتوى الصفحة الرئيسية بالكامل في طلب واحد.',
       samplePath: '/bootstrap',
     },
     {
@@ -172,7 +172,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
       method: 'GET',
       path: '/health',
       title: 'فحص حالة واتصال الـ API',
-      description: 'يعيد حالة الخادم وإصدار v2.0.0 ومدة التشغيل للتحقق الفوري من الاتصال.',
+      description: 'يعيد حالة الخادم وإصدار v3.0.0 ومدة التشغيل للتحقق الفوري من الاتصال.',
       samplePath: '/health',
     },
   ];
@@ -189,7 +189,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
 
   const runLiveTest = useCallback(
     async (ep: EndpointDef) => {
-      const path = `/api/v2${ep.samplePath}`;
+      const path = `/api/v3${ep.samplePath}`;
       setActiveEndpointId(ep.id);
       setTestUrl(path);
       setTestLoading(true);
@@ -223,7 +223,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
       code: `import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-class EilinApiV2 {
+class EilinApiV3 {
   static const baseUrl = '${baseUrl}';
 
   static Future<Map<String, dynamic>> bootstrap({String? apiKey}) async {
@@ -246,7 +246,7 @@ class EilinApiV2 {
     },
     kotlin: {
       label: 'Android & TV (Kotlin)',
-      code: `// Retrofit / OkHttp Base URL (Latest v2): "${baseUrl}/"
+      code: `// Retrofit / OkHttp Base URL (Latest v3): "${baseUrl}/"
 interface EilinApiService {
     @GET("bootstrap")
     suspend fun bootstrap(): ApiEnvelope<BootstrapDto>
@@ -269,7 +269,7 @@ interface EilinApiService {
     },
     swift: {
       label: 'iOS / tvOS (Swift)',
-      code: `struct EilinAPIv2 {
+      code: `struct EilinAPIv3 {
     static let baseURL = URL(string: "${baseUrl}")!
 
     static func bootstrap() async throws -> Data {
@@ -287,16 +287,16 @@ interface EilinApiService {
     },
     js: {
       label: 'JS / React Native',
-      code: `const EILIN_API_V2 = '${baseUrl}';
+      code: `const EILIN_API_V3 = '${baseUrl}';
 
 export async function bootstrapEilinApp() {
-  const res = await fetch(\`\${EILIN_API_V2}/bootstrap\`);
+  const res = await fetch(\`\${EILIN_API_V3}/bootstrap\`);
   const {data} = await res.json();
   return data;
 }
 
 export async function fetchPlaybackStream(id) {
-  const res = await fetch(\`\${EILIN_API_V2}/stream/\${id}\`);
+  const res = await fetch(\`\${EILIN_API_V3}/stream/\${id}\`);
   const {data} = await res.json();
   return data.bestDirectStream?.playbackUrl ?? data.primary?.playbackUrl ?? null;
 }`,
@@ -327,10 +327,10 @@ export async function fetchPlaybackStream(id) {
           <div className="flex flex-wrap items-center gap-3">
             <span className="w-1.5 h-8 rounded-full bg-gradient-to-b from-[#FF1E2D] to-[#99000C]" />
             <h1 className="text-xl sm:text-2xl font-extrabold text-white">
-              بوابة الربط السرية · Eilin API v2.0
+              بوابة الربط السرية · Eilin API v3.0
             </h1>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
-              مفتاح X-API-Key دائم · بث لحظي SSE
+              OpenAPI 3.1.1 · X-API-Key دائم · بث لحظي SSE
             </span>
           </div>
           <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl">
@@ -340,13 +340,13 @@ export async function fetchPlaybackStream(id) {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <a
-            href="/api/v2/openapi.json"
+            href="/api/v3/openapi.json"
             target="_blank"
             rel="noopener noreferrer"
             className="tv-focusable inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-100 text-xs sm:text-sm font-medium"
           >
             <ExternalLink className="w-4 h-4 text-rose-400" />
-            <span>OpenAPI 3.1 (v2 JSON)</span>
+            <span>OpenAPI 3.1.1 (v3 JSON)</span>
           </a>
         </div>
       </div>
@@ -356,13 +356,13 @@ export async function fetchPlaybackStream(id) {
         <div className="xl:col-span-8 rounded-2xl bg-[#10080A] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <span className="text-xs font-semibold text-rose-400">
-              رابط الأساس المحدّث (API v2 Base URL)
+              رابط الأساس المحدّث (API v3.0.0 Base URL)
             </span>
             <p dir="ltr" className="font-mono text-sm sm:text-base text-white truncate select-all">
               {baseUrl}
             </p>
             <p className="text-[11px] text-zinc-500">
-              المسار <code dir="ltr">/api/android/live</code> يبث التحديثات لحظياً فور أي تعديل، و<code dir="ltr">/api/v1</code> يعمل بالتوازي.
+              يدعم RFC 9457 للأخطاء و<code dir="ltr">Server-Timing</code> و<code dir="ltr">X-Request-Id</code>، بينما <code dir="ltr">/api/v2</code> و<code dir="ltr">/api/v1</code> يعملان بالتوازي دون انقطاع.
             </p>
           </div>
           <button
@@ -371,7 +371,7 @@ export async function fetchPlaybackStream(id) {
             className="btn-crimson-primary tv-focusable shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
           >
             {copiedId === 'base-url' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedId === 'base-url' ? 'تم النسخ' : 'نسخ رابط API v2'}</span>
+            <span>{copiedId === 'base-url' ? 'تم النسخ' : 'نسخ رابط API v3'}</span>
           </button>
         </div>
 
@@ -395,7 +395,7 @@ export async function fetchPlaybackStream(id) {
       <div className="rounded-2xl bg-[#10121B] border border-white/[0.08] p-4 sm:p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-white">
           <FileCode2 className="w-4 h-4 text-amber-400" />
-          <span>ملفات الربط الجاهزة للتطبيق — الإصدار الثاني (SDK v2.0)</span>
+          <span>ملفات الربط الجاهزة للتطبيق — الإصدار الثالث (SDK v3.0.0)</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
           {[
@@ -408,7 +408,7 @@ export async function fetchPlaybackStream(id) {
           ].map((file) => (
             <a
               key={file.id}
-              href={`/api/v2/sdk/${file.id}?download=1`}
+              href={`/api/v3/sdk/${file.id}?download=1`}
               download={file.id}
               className="tv-focusable flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.04] hover:bg-amber-500/15 border border-white/10 hover:border-amber-400/40 transition-colors"
             >
@@ -429,7 +429,7 @@ export async function fetchPlaybackStream(id) {
         <div className="lg:col-span-5 space-y-2.5">
           <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 mb-3">
             <Terminal className="w-4 h-4 text-amber-400" />
-            <span>نقاط النهاية (Endpoints v2)</span>
+            <span>نقاط النهاية (Endpoints v3)</span>
           </h2>
           {endpoints.map((ep) => {
             const isActive = ep.id === activeEndpointId;
@@ -505,7 +505,7 @@ export async function fetchPlaybackStream(id) {
               dir="ltr"
               className="p-4 text-xs font-mono text-zinc-200 overflow-auto max-h-[380px] leading-relaxed"
             >
-              {testLoading ? 'Loading live API v2 response...' : testResponse}
+              {testLoading ? 'Loading live API v3 response...' : testResponse}
             </pre>
           </div>
 
@@ -514,7 +514,7 @@ export async function fetchPlaybackStream(id) {
             <div className="px-4 py-3 bg-[#121521] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <Code2 className="w-4 h-4 text-amber-400" />
-                <span>أمثلة الربط السريع بتطبيقك (v2)</span>
+                <span>أمثلة الربط السريع بتطبيقك (v3)</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(Object.keys(snippets) as CodeLang[]).map((lang) => (

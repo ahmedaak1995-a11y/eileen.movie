@@ -2395,7 +2395,7 @@ export function AdminDashboard({
                         يُحفظ مشفراً في الخادم ولا يتم تدويره أو تغييره أبداً. يُرسل عبر ترويسة{' '}
                         <code dir="ltr" className="text-rose-300 font-mono">X-API-Key</code> لجميع نقاط{' '}
                         <code dir="ltr" className="text-zinc-200 font-mono">/api/android/*</code> و{' '}
-                        <code dir="ltr" className="text-zinc-200 font-mono">/api/v2/*</code>.
+                        <code dir="ltr" className="text-zinc-200 font-mono">/api/v3/*</code>.
                       </span>
                       {permanentKeyMeta?.createdAt ? (
                         <span className="font-mono-nums text-zinc-500">
@@ -2547,7 +2547,7 @@ export function AdminDashboard({
                         {
                           title: 'EilinApiClient.kt',
                           desc: 'عميل Retrofit + حزم البث والأقسام المخصصة',
-                          href: `${origin}/api/v2/sdk/EilinApiClient.kt?download=1`,
+                          href: `${origin}/api/v3/sdk/EilinApiClient.kt?download=1`,
                         },
                         {
                           title: 'eilin-android-config.json',

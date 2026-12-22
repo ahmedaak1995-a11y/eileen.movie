@@ -27,7 +27,10 @@ export interface ApiV1Deps {
   subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
 }
 
-const API_VERSION = '2.0.0';
+type ApiPrefix = '/api/v3' | '/api/v2' | '/api/v1';
+
+const API_VERSION = '3.0.0';
+const OPENAPI_VERSION = '3.1.1';
 const VALID_CATEGORIES = new Set<CatalogCategory>(['latest', 'series', 'movies', 'archive']);
 
 const CATEGORY_INFO: Record<
@@ -78,8 +81,40 @@ function sanitizeOrigin(req: Request): string {
   return `${safeProto}://${safeHost}`;
 }
 
-function getApiPrefix(req: Request): '/api/v2' | '/api/v1' {
-  return req.baseUrl === '/api/v1' ? '/api/v1' : '/api/v2';
+function getApiPrefix(req: Request): ApiPrefix {
+  if (req.baseUrl === '/api/v1') return '/api/v1';
+  if (req.baseUrl === '/api/v2') return '/api/v2';
+  return '/api/v3';
+}
+
+function sendProblem(
+  res: Response,
+  status: number,
+  code: string,
+  message: string,
+  retryable: boolean,
+  title?: string,
+) {
+  const requestId = String(res.getHeader('X-Request-Id') || '');
+  return res.status(status).json({
+    ok: false,
+    type: `https://eilin.app/errors/${code.toLowerCase().replace(/_/g, '-')}`,
+    title: title || code,
+    status,
+    detail: message,
+    instance: res.req?.originalUrl || undefined,
+    error: {
+      code,
+      message,
+      retryable,
+      ...(requestId ? {requestId} : {}),
+    },
+    meta: {
+      apiVersion: API_VERSION,
+      ...(requestId ? {requestId} : {}),
+      timestamp: Date.now(),
+    },
+  });
 }
 
 function sha256Digest(value: string): Buffer {
@@ -172,7 +207,7 @@ function buildImageProxyUrl(origin: string, absUrl: string | null): string | nul
   return absUrl;
 }
 
-function formatMediaItem(item: MediaItem, origin: string, apiPrefix: '/api/v2' | '/api/v1') {
+function formatMediaItem(item: MediaItem, origin: string, apiPrefix: ApiPrefix) {
   const detailUrl =
     item.type === 'series'
       ? `${origin}${apiPrefix}/series/${item.id}`
@@ -244,12 +279,16 @@ function formatStream(stream: ResolvedStream, origin: string) {
 
 function buildConfigPayload(
   origin: string,
-  apiPrefix: '/api/v2' | '/api/v1',
+  apiPrefix: ApiPrefix,
   settings: SiteSettings,
   revision: number,
 ) {
+  const logoAbs =
+    makeAbsUrl(origin, settings.logoUrl) ||
+    `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`;
   return {
     apiVersion: API_VERSION,
+    openApiVersion: OPENAPI_VERSION,
     revision,
     siteName: settings.siteName,
     tagline: settings.tagline,
@@ -260,18 +299,25 @@ function buildConfigPayload(
       enabled: settings.introEnabled,
       durationMs: settings.introDurationMs,
       subtitle: settings.introSubtitle,
+      effect: settings.introEffect || 'cinema-zoom',
     },
     player: {
       autoPlayNextEpisode: settings.autoPlayNextEpisode,
       showWatermark: settings.showPlayerWatermark,
       watermarkPosition: settings.watermarkPosition,
-      watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+      watermarkLogoUrl: logoAbs,
+      logoEffect: settings.playerLogoEffect || 'cinema-pulse',
+      logoSpeed: settings.playerLogoSpeed ?? 1,
+      logoSize: settings.playerLogoSize || 'md',
+      logoOpacity: settings.playerLogoOpacity ?? 0.92,
+      logoFrame: settings.playerLogoFrame || 'rounded',
+      logoText: settings.logoText || null,
       serverOrder: settings.serverOrder,
       embedUrlTemplate: `${origin}/?embed=1&id={id}`,
     },
     assets: {
-      logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
-      watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+      logoUrl: logoAbs,
+      watermarkLogoUrl: logoAbs,
       icon512Url: `${origin}/assets/eilin-icon-512.png`,
       icon192Url: `${origin}/assets/eilin-icon-192.png`,
       faviconUrl: `${origin}/favicon.ico`,
@@ -296,7 +342,7 @@ function buildConfigPayload(
 
 function buildOpenApiSpec(
   origin: string,
-  apiPrefix: '/api/v2' | '/api/v1',
+  apiPrefix: ApiPrefix,
   requiresApiKey: boolean,
 ) {
   const securityScheme = requiresApiKey
@@ -305,29 +351,64 @@ function buildOpenApiSpec(
           type: 'apiKey',
           in: 'header',
           name: 'X-API-Key',
-          description: 'مفتاح الـ API المهيأ في متغير البيئة EILIN_API_KEY',
+          description: 'مفتاح X-API-Key الدائم غير القابل للتغيير من لوحة التحكم /eileen',
         },
       }
     : undefined;
 
   return {
-    openapi: '3.1.0',
+    openapi: OPENAPI_VERSION,
+    jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
     info: {
       title: 'Eilin Content API (ايلين)',
+      summary: 'أحدث واجهة برمجة تطبيقات رسمية (v3.0.0 · OpenAPI 3.1.1)',
       version: API_VERSION,
       description:
-        'أحدث واجهة برمجة تطبيقات رسمية (v2) لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV و iOS بمحتوى منصة ايلين للمسلسلات والأفلام التركية مع استرجاع تلقائي وبث مباشر خالٍ من الإعلانات.',
+        'واجهة برمجة التطبيقات الأحدث (v3.0.0 / OpenAPI 3.1.1) لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV و iOS بمنصة ايلين، مع دعم أخطاء RFC 9457 القياسية، تتبع الطلبات X-Request-Id، قياس الأداء Server-Timing، البث اللحظي SSE، وتكوين الشعار والمؤثرات المتحركة داخل المشغل.',
     },
     servers: [
-      {url: `${origin}/api/v2`, description: 'Latest Eilin API v2 Server (Recommended)'},
+      {url: `${origin}/api/v3`, description: 'Latest Eilin API v3.0.0 Server (Recommended)'},
+      {url: `${origin}/api/v2`, description: 'Backwards Compatible Eilin API v2 Alias'},
       {url: `${origin}/api/v1`, description: 'Legacy Compatible Eilin API v1 Alias'},
     ],
-    ...(securityScheme ? {components: {securitySchemes: securityScheme}, security: [{ApiKeyHeader: []}]} : {}),
+    components: {
+      ...(securityScheme ? {securitySchemes: securityScheme} : {}),
+      schemas: {
+        ProblemError: {
+          type: 'object',
+          description: 'RFC 9457 compatible structured error response',
+          properties: {
+            ok: {type: 'boolean', const: false},
+            type: {type: 'string', format: 'uri'},
+            title: {type: 'string'},
+            status: {type: 'integer'},
+            detail: {type: 'string'},
+            instance: {type: 'string'},
+            error: {
+              type: 'object',
+              properties: {
+                code: {type: 'string'},
+                message: {type: 'string'},
+                retryable: {type: 'boolean'},
+                requestId: {type: 'string'},
+              },
+            },
+          },
+        },
+      },
+    },
+    ...(securityScheme ? {security: [{ApiKeyHeader: []}]} : {}),
     paths: {
+      '/health': {
+        get: {
+          summary: 'فحص صحة وحالة الـ API',
+          responses: {'200': {description: 'Healthy service metadata & current revision'}},
+        },
+      },
       '/bootstrap': {
         get: {
           summary: 'إقلاع التطبيق في طلب واحد',
-          description: 'يجلب إعدادات المنصة والهوية البصرية + محتوى الصفحة الرئيسية بالكامل في استدعاء واحد.',
+          description: 'يجلب إعدادات المنصة والهوية البصرية ومؤثرات المشغل + محتوى الصفحة الرئيسية بالكامل.',
           responses: {'200': {description: 'Combined config & home catalog payload'}},
         },
       },
@@ -435,14 +516,31 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
   const isKeyAuthActive = () =>
     Boolean(deps.verifyPermanentApiKey) || configuredApiKey().length > 0;
 
-  // Strict origin-only CORS when permanent X-API-Key authentication is active
+  // Strict origin-only CORS + OpenAPI 3.1.1 / RFC 9457 tracing & security headers
   router.use((req, res, next) => {
+    const startNs = process.hrtime.bigint();
+    const incomingReqId = String(req.get('x-request-id') || '').trim();
+    const requestId =
+      /^[a-zA-Z0-9._-]{6,64}$/.test(incomingReqId) ? incomingReqId : crypto.randomUUID();
     const keyRequired = isKeyAuthActive();
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
 
     res.setHeader('X-API-Version', API_VERSION);
+    res.setHeader('X-OpenAPI-Version', OPENAPI_VERSION);
+    res.setHeader('X-Request-Id', requestId);
     res.setHeader('X-Eilin-Auth-Mode', 'permanent-x-api-key');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = ((...args: Parameters<typeof res.writeHead>) => {
+      if (!res.headersSent) {
+        const durMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+        res.setHeader('Server-Timing', `eilin;dur=${durMs.toFixed(1)}`);
+      }
+      return origWriteHead(...args);
+    }) as typeof res.writeHead;
 
     if (!keyRequired) {
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -454,19 +552,26 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Accept, Range, X-API-Key, X-Android-Key, Authorization, If-None-Match',
+      'Content-Type, Accept, Range, X-API-Key, X-Android-Key, X-Request-Id, Authorization, If-None-Match',
     );
     res.setHeader('Access-Control-Max-Age', '86400');
-    res.setHeader('Access-Control-Expose-Headers', 'X-API-Version, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, ETag');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'X-API-Version, X-OpenAPI-Version, X-Request-Id, Server-Timing, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After, ETag',
+    );
 
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return res.status(405).json({
-        ok: false,
-        error: {code: 'METHOD_NOT_ALLOWED', message: 'واجهة المحتوى للقراءة فقط (GET).', retryable: false},
-      });
+      return sendProblem(
+        res,
+        405,
+        'METHOD_NOT_ALLOWED',
+        'واجهة المحتوى للقراءة فقط (GET).',
+        false,
+        'Method Not Allowed',
+      );
     }
     next();
   });
@@ -507,7 +612,9 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         version: API_VERSION,
         revision: deps.getPlatformRevision(),
         baseUrl: `${origin}${apiPrefix}`,
-        recommendedBaseUrl: `${origin}/api/v2`,
+        recommendedBaseUrl: `${origin}/api/v3`,
+        compatibleAliases: [`${origin}/api/v2`, `${origin}/api/v1`],
+        openApiVersion: OPENAPI_VERSION,
         authRequired: requiresApiKey,
         authHeader: requiresApiKey ? 'X-API-Key' : null,
         openapiUrl: `${origin}${apiPrefix}/openapi.json`,
@@ -605,14 +712,14 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
     );
 
     if (!validEnv && !validPermanent) {
-      return res.status(401).json({
-        ok: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'مفتاح X-API-Key الدائم غير صالح أو مفقود. احصل عليه من لوحة التحكم /eileen.',
-          retryable: false,
-        },
-      });
+      return sendProblem(
+        res,
+        401,
+        'UNAUTHORIZED',
+        'مفتاح X-API-Key الدائم غير صالح أو مفقود. احصل عليه من لوحة التحكم /eileen.',
+        false,
+        'Unauthorized',
+      );
     }
     next();
   });
@@ -1045,12 +1152,23 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           episodes: detail.episodes.map((ep) => formatMediaItem(ep, origin, apiPrefix)),
           streamEndpoint: `${origin}${apiPrefix}/stream/${Buffer.from(detail.url).toString('base64url')}`,
           embedPlayerUrl: `${origin}/?embed=1&id=${encodeURIComponent(Buffer.from(detail.url).toString('base64url'))}`,
-          playerBrand: {
-            watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
-            showWatermark: deps.getSiteSettings().showPlayerWatermark,
-            watermarkPosition: deps.getSiteSettings().watermarkPosition,
-            autoPlayNextEpisode: deps.getSiteSettings().autoPlayNextEpisode,
-          },
+          playerBrand: (() => {
+            const s = deps.getSiteSettings();
+            return {
+              watermarkLogoUrl:
+                makeAbsUrl(origin, s.logoUrl) ||
+                `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+              showWatermark: s.showPlayerWatermark,
+              watermarkPosition: s.watermarkPosition,
+              logoEffect: s.playerLogoEffect || 'cinema-pulse',
+              logoSpeed: s.playerLogoSpeed ?? 1,
+              logoSize: s.playerLogoSize || 'md',
+              logoOpacity: s.playerLogoOpacity ?? 0.92,
+              logoFrame: s.playerLogoFrame || 'rounded',
+              logoText: s.logoText || null,
+              autoPlayNextEpisode: s.autoPlayNextEpisode,
+            };
+          })(),
           ...(resolvedStreams
             ? {
                 stream: {
@@ -1176,7 +1294,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
           items: sec.items.map((i) => formatMediaItem(i, origin, apiPrefix)),
         })),
       };
-      const etag = `"eilin-v2-${crypto.createHash('sha1').update(`${revision}:${catalog.dailyDate}:${catalog.fetchedAt}:${catalog.latestEpisodes[0]?.id || ''}`).digest('hex').slice(0, 16)}"`;
+      const etag = `"eilin-v3-${crypto.createHash('sha1').update(`${revision}:${catalog.dailyDate}:${catalog.fetchedAt}:${catalog.latestEpisodes[0]?.id || ''}`).digest('hex').slice(0, 16)}"`;
       res.setHeader('ETag', etag);
       res.setHeader('Cache-Control', 'no-cache');
       if (req.get('if-none-match') === etag) {
@@ -1185,27 +1303,30 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
       res.json({
         ok: true,
         data: payload,
-        meta: {apiVersion: API_VERSION, revision, etag},
+        meta: {apiVersion: API_VERSION, openApiVersion: OPENAPI_VERSION, revision, etag},
       });
     } catch {
-      res.status(502).json({
-        ok: false,
-        error: {code: 'UPSTREAM_ERROR', message: 'تعذر تنفيذ المزامنة حالياً', retryable: true},
-      });
+      return sendProblem(
+        res,
+        502,
+        'UPSTREAM_ERROR',
+        'تعذر تنفيذ المزامنة حالياً',
+        true,
+        'Bad Gateway',
+      );
     }
   });
 
-  // Clean JSON 404 for unknown API paths
+  // Clean RFC 9457 JSON 404 for unknown API paths
   router.use((_req, res) => {
-    res.status(404).json({
-      ok: false,
-      error: {
-        code: 'ENDPOINT_NOT_FOUND',
-        message: 'نقطة الـ API المطلوبة غير موجودة، راجع المسار الأساسي أو /openapi.json',
-        retryable: false,
-      },
-      meta: {apiVersion: API_VERSION},
-    });
+    return sendProblem(
+      res,
+      404,
+      'ENDPOINT_NOT_FOUND',
+      'نقطة الـ API المطلوبة غير موجودة، راجع المسار الأساسي أو /openapi.json',
+      false,
+      'Endpoint Not Found',
+    );
   });
 
   return router;
