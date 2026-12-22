@@ -16,16 +16,39 @@ import {
 const FETCH_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+function toWesternDigits(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
 export function normalizeArabicTurkishTitle(rawTitle: string): string {
-  return rawTitle
+  return toWesternDigits(rawTitle)
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '') // Strip Arabic diacritics
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // Strip diacritics & tatweel
     .replace(/[أإآ]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
-    .replace(/\b(مسلسل|فيلم|انمي|برنامج|مشاهدة|مشاهده|تحميل|اون لاين|اونلاين|مترجم|مترجمه|مدبلج|مدبلجه|كامل|كامله|حصريا|جديد)\b/gi, ' ')
-    .replace(/\b(hd|fhd|uhd|4k|8k|1080p|720p|480p|web-dl|bluray|turkish|arabic)\b/gi, ' ')
-    .replace(/(?:الحلقه|الحلقة|حلقه|حلقة|episode|ep)\s*\d+/gi, ' ')
+    .replace(/[ğ]/g, 'g')
+    .replace(/[ş]/g, 's')
+    .replace(/[ı]/g, 'i')
+    .replace(/[ö]/g, 'o')
+    .replace(/[ü]/g, 'u')
+    .replace(/[ç]/g, 'c')
+    .replace(
+      /(?:الموسم|موسم|الجزء|جزء|season|part)\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)/gi,
+      ' ',
+    )
+    .replace(/\bs\d{1,2}\s*e?\d{0,3}\b/gi, ' ')
+    .replace(
+      /\b(مسلسل|فيلم|فلم|انمي|برنامج|مشاهدة|مشاهده|شاهد|تحميل|اون لاين|اونلاين|مترجم|مترجمه|مترجمة|مدبلج|مدبلجه|مدبلجة|كامل|كامله|كاملة|حصريا|حصري|جديد|التركي|التركية|التركيه|بجودة|عالية|عاليه|قصه|قصة|عشق|العشق|فيديو|يوتيوب|الاخيرة|الأخيرة|الاخير|الأخير)\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(hd|fhd|uhd|4k|8k|1080p|720p|480p|360p|web-dl|webrip|bluray|turkish|arabic|sub|dub|online|free|watch)\b/gi,
+      ' ',
+    )
+    .replace(/(?:الحلقه|الحلقة|حلقه|حلقة|episode|ep\.?)\s*\d+/gi, ' ')
     .replace(/\(\s*\d{4}\s*\)/g, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -33,21 +56,47 @@ export function normalizeArabicTurkishTitle(rawTitle: string): string {
 }
 
 export function extractEpisodeNumFromText(text: string): string | undefined {
-  const m = text.match(/(?:الحلقة|الحلقه|حلقة|حلقه|episode|ep\.?)\s*(\d{1,4})/i);
-  if (m) return m[1];
-  const trailing = text.match(/\s(\d{1,3})$/);
-  return trailing ? trailing[1] : undefined;
+  const normalized = toWesternDigits(text);
+  const m = normalized.match(/(?:الحلقة|الحلقه|حلقة|حلقه|episode|ep\.?)\s*(\d{1,4})/i);
+  if (m) return String(Number(m[1]));
+  const slugMatch = normalized.match(/[-_/](?:ep|episode|e)[-_]?(\d{1,4})(?:[-_/]|$)/i);
+  if (slugMatch) return String(Number(slugMatch[1]));
+  const trailing = normalized.match(/\s(\d{1,3})$/);
+  return trailing ? String(Number(trailing[1])) : undefined;
 }
 
-export function buildMediaDedupeKeys(item: Pick<MediaItem, 'title' | 'type' | 'url' | 'episodeNumber'>): string[] {
+function cleanCanonicalUrlForDedupe(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.hash = '';
+    for (const p of ['utm_source', 'utm_medium', 'utm_campaign', 'ref', 'fbclid']) {
+      u.searchParams.delete(p);
+    }
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();
+  } catch {
+    return rawUrl.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+export function buildMediaDedupeKeys(
+  item: Pick<MediaItem, 'title' | 'type' | 'url' | 'episodeNumber'>,
+): string[] {
   const keys: string[] = [];
   if (item.url) {
-    keys.push(`url:${item.url.replace(/\/+$/, '').toLowerCase()}`);
+    keys.push(`url:${cleanCanonicalUrlForDedupe(item.url)}`);
     try {
       const u = new URL(item.url);
-      const slug = u.pathname.replace(/\/+$/, '').split('/').pop()?.toLowerCase();
-      if (slug && slug.length > 3) {
-        keys.push(`slug:${item.type}:${slug}`);
+      const rawSlug = u.pathname.replace(/\/+$/, '').split('/').pop() || '';
+      const decodedSlug = decodeURIComponent(rawSlug).toLowerCase().trim();
+      if (decodedSlug && decodedSlug.length > 3 && !/^(index|home|watch|view|post|page)$/i.test(decodedSlug)) {
+        keys.push(`slug:${item.type}:${decodedSlug}`);
+        if (item.type !== 'episode') {
+          keys.push(`workslug:${decodedSlug}`);
+        }
+        const normSlug = normalizeArabicTurkishTitle(decodedSlug.replace(/[-_]+/g, ' '));
+        if (normSlug.length >= 3 && item.type !== 'episode') {
+          keys.push(`work:${normSlug}`);
+        }
       }
     } catch {
       // Ignore non-URL schemes
@@ -56,12 +105,13 @@ export function buildMediaDedupeKeys(item: Pick<MediaItem, 'title' | 'type' | 'u
 
   const norm = normalizeArabicTurkishTitle(item.title || '');
   if (norm.length >= 2) {
-    const epNum = item.episodeNumber || extractEpisodeNumFromText(item.title || '');
+    const epNum = item.episodeNumber
+      ? toWesternDigits(item.episodeNumber).replace(/\D+/g, '')
+      : extractEpisodeNumFromText(item.title || '');
     if (item.type === 'episode' && epNum) {
-      keys.push(`ep:${norm}#${epNum}`);
+      keys.push(`ep:${norm}#${String(Number(epNum))}`);
     } else {
       keys.push(`title:${item.type}:${norm}`);
-      // Also add type-agnostic title key for series vs movie overlap avoidance
       if (item.type !== 'episode') {
         keys.push(`work:${norm}`);
       }
@@ -106,24 +156,50 @@ export class CatalogDeduplicator {
   }
 }
 
-async function fetchExternalHtml(targetUrl: string): Promise<string> {
+async function fetchExternalHtml(targetUrl: string, attempts = 2): Promise<string> {
   if (!isSafeHttpUrl(targetUrl)) {
     throw new Error('رابط غير مسموح أو محجوب أمنياً');
   }
   const u = new URL(targetUrl);
-  const res = await fetch(targetUrl, {
-    headers: {
-      'User-Agent': FETCH_UA,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'ar,en-US;q=0.9,en;q=0.8',
-      Referer: `${u.origin}/`,
-    },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+  let lastErr: unknown = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await fetch(targetUrl, {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': FETCH_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Accept-Language': 'ar,en-US;q=0.9,en;q=0.8',
+          'Cache-Control': 'no-cache',
+          Referer: `${u.origin}/`,
+        },
+        signal: AbortSignal.timeout(13000),
+      });
+      if (res.url && !isSafeHttpUrl(res.url)) {
+        throw new Error('تم حجب إعادة توجيه غير آمنة');
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const buffer = await res.arrayBuffer();
+      const contentType = res.headers.get('content-type') || '';
+      const charsetMatch = contentType.match(/charset=([^;\s]+)/i);
+      const charset = (charsetMatch?.[1] || 'utf-8').toLowerCase();
+      try {
+        return new TextDecoder(charset).decode(buffer);
+      } catch {
+        return new TextDecoder('utf-8').decode(buffer);
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt < attempts) {
+        await new Promise((r) => setTimeout(r, 350 * attempt));
+      }
+    }
   }
-  return await res.text();
+
+  throw lastErr instanceof Error ? lastErr : new Error('تعذر الاتصال بالمصدر الخارجي');
 }
 
 function toAbsoluteUrl(raw: string | undefined, base: string): string {
@@ -154,6 +230,46 @@ function inferTypeFromContext(title: string, url: string, fallback: MediaType): 
   return fallback;
 }
 
+function pickFirstFromSrcset(srcset?: string): string {
+  if (!srcset) return '';
+  const candidates = srcset
+    .split(',')
+    .map((part) => part.trim().split(/\s+/)[0])
+    .filter(Boolean);
+  return candidates[candidates.length - 1] || candidates[0] || '';
+}
+
+function extractCardPoster(el: cheerio.Cheerio<any>, pageUrl: string): string {
+  const img = el.find('img').first();
+  const bgNode = el.find('[data-img], [data-bg], [style*="background"]').first();
+  const rawPoster =
+    el.attr('data-img') ||
+    el.attr('data-bg') ||
+    bgNode.attr('data-img') ||
+    bgNode.attr('data-bg') ||
+    img.attr('data-img') ||
+    img.attr('data-src') ||
+    img.attr('data-lazy-src') ||
+    img.attr('data-original') ||
+    img.attr('data-echo') ||
+    pickFirstFromSrcset(img.attr('data-srcset') || img.attr('srcset')) ||
+    img.attr('src') ||
+    extractBackgroundImageUrl(el.attr('style') || bgNode.attr('style'));
+  return toAbsoluteUrl(rawPoster, pageUrl);
+}
+
+function findNextPageUrl(html: string, currentUrl: string, origin: string): string | null {
+  const $ = cheerio.load(html);
+  const candidate =
+    $('link[rel="next"]').attr('href') ||
+    $('a[rel="next"]').attr('href') ||
+    $('.pagination a.next, .nav-links a.next, .wp-pagenavi a.nextpostslink, a.next.page-numbers').first().attr('href') ||
+    '';
+  const resolved = toAbsoluteUrl(candidate, currentUrl);
+  if (!resolved || !resolved.startsWith(origin) || resolved === currentUrl) return null;
+  return resolved;
+}
+
 export function parseMediaCardsFromHtml(
   html: string,
   pageUrl: string,
@@ -167,6 +283,10 @@ export function parseMediaCardsFromHtml(
   const origin = new URL(pageUrl).origin;
 
   const candidateSelectors = [
+    '.block-post',
+    '.posterThumb',
+    '.smallPoster',
+    '.thumb',
     'article',
     '.MovieItem',
     '.Block--Item',
@@ -191,41 +311,38 @@ export function parseMediaCardsFromHtml(
       url === pageUrl ||
       url === origin ||
       url === `${origin}/` ||
-      /\/(login|register|wp-admin|wp-login|contact|privacy|terms|page\/\d+\/?$)/i.test(url)
+      /\/(login|register|wp-admin|wp-login|contact|privacy|terms|tag|author|category\/?$)/i.test(url) ||
+      /\/page\/\d+\/?$/i.test(url)
     ) {
       return;
     }
     if (seenUrls.has(url)) return;
 
-    const img = el.find('img').first();
-    const rawPoster =
-      img.attr('data-src') ||
-      img.attr('data-lazy-src') ||
-      img.attr('data-original') ||
-      img.attr('src') ||
-      extractBackgroundImageUrl(el.attr('style') || el.find('[style*="background"]').first().attr('style'));
-    const poster = toAbsoluteUrl(rawPoster, pageUrl);
+    const poster = extractCardPoster(el, pageUrl);
+    if (!poster) return;
 
+    const img = el.find('img').first();
     const rawTitle =
-      el.find('h1, h2, h3, h4, .title, .Title, .movie-title, .entry-title').first().text().trim() ||
+      el.find('.title, .Title, .movie-title, .entry-title, .post-title, h1, h2, h3, h4').first().text().trim() ||
       anchor.attr('title')?.trim() ||
+      el.attr('title')?.trim() ||
       img.attr('alt')?.trim() ||
       anchor.text().trim();
 
     const title = rawTitle.replace(/\s+/g, ' ').trim();
     if (!title || title.length < 3 || title.length > 220) return;
     if (/^(الرئيسية|تسجيل|دخول|بحث|المزيد|التالي|السابق|contact|home)$/i.test(title)) return;
-    if (!poster) return;
 
     seenUrls.add(url);
     const type = inferTypeFromContext(title, url, fallbackType);
-    const episodeNumber = type === 'episode' ? extractEpisodeNumFromText(title) : undefined;
+    const episodeNumber = type === 'episode' ? extractEpisodeNumFromText(`${title} ${url}`) : undefined;
 
     items.push({
       id: Buffer.from(url).toString('base64url'),
       title,
       url,
       poster,
+      widePoster: /-large(\.\w+)$/i.test(poster) ? poster : undefined,
       type,
       ...(episodeNumber ? {episodeNumber} : {}),
       badge: sourceName,
@@ -236,10 +353,10 @@ export function parseMediaCardsFromHtml(
 
   for (const selector of candidateSelectors) {
     $(selector).each((_, node) => {
-      if (items.length >= 60) return false;
+      if (items.length >= 80) return false;
       extractCard($(node));
     });
-    if (items.length >= 24) break;
+    if (items.length >= 28) break;
   }
 
   return items;
@@ -346,28 +463,57 @@ export async function collectExternalSourcesCatalog(dedupe: CatalogDeduplicator)
       let totalImported = 0;
       let totalSkipped = 0;
 
-      for (const sec of enabledSections.slice(0, 6)) {
+      for (const sec of enabledSections.slice(0, 8)) {
         try {
-          const html = await fetchExternalHtml(sec.url);
           const fallbackType: MediaType =
             sec.targetType === 'movies'
               ? 'movie'
               : sec.targetType === 'latest'
                 ? 'episode'
                 : 'series';
-          const rawItems = parseMediaCardsFromHtml(html, sec.url, src.id, src.name, fallbackType);
-          const {unique, skippedCount} = dedupe.filterUnique(rawItems);
+          const origin = new URL(sec.url).origin;
+          const htmlPage1 = await fetchExternalHtml(sec.url);
+          const collectedRaw: MediaItem[] = parseMediaCardsFromHtml(
+            htmlPage1,
+            sec.url,
+            src.id,
+            src.name,
+            fallbackType,
+          );
+
+          // Automatically pull page 2 when available for parity with the primary official site
+          const nextUrl = findNextPageUrl(htmlPage1, sec.url, origin);
+          if (nextUrl && collectedRaw.length >= 8) {
+            try {
+              const htmlPage2 = await fetchExternalHtml(nextUrl, 1);
+              const page2Items = parseMediaCardsFromHtml(
+                htmlPage2,
+                nextUrl,
+                src.id,
+                src.name,
+                fallbackType,
+              );
+              collectedRaw.push(...page2Items);
+            } catch {
+              // Page 2 optional — continue with page 1
+            }
+          }
+
+          const {unique, skippedCount} = dedupe.filterUnique(collectedRaw);
           totalImported += unique.length;
           totalSkipped += skippedCount;
 
           if (unique.length === 0) continue;
 
-          if (sec.targetType === 'movies') {
-            movies.push(...unique);
-          } else if (sec.targetType === 'latest') {
-            latestEpisodes.push(...unique);
-          } else if (sec.targetType === 'series') {
-            allSeries.push(...unique);
+          // Route every unique item naturally into the merged platform catalog by its true inferred type
+          for (const item of unique) {
+            if (item.type === 'movie') {
+              movies.push(item);
+            } else if (item.type === 'episode') {
+              latestEpisodes.push(item);
+            } else {
+              allSeries.push(item);
+            }
           }
 
           customSections.push({
@@ -375,7 +521,7 @@ export async function collectExternalSourcesCatalog(dedupe: CatalogDeduplicator)
             title: sec.title,
             subtitle: `مستورد تلقائياً من ${src.name} · بدون تكرار`,
             sourceName: src.name,
-            items: unique.slice(0, 24),
+            items: unique.slice(0, 36),
           });
         } catch {
           // Skip unavailable section silently
@@ -415,23 +561,29 @@ export async function scrapeExternalSeriesDetail(seriesUrl: string): Promise<Ser
   const origin = new URL(seriesUrl).origin;
 
   const title =
-    $('h1').first().text().trim() ||
+    $('h1').first().text().replace(/\s+/g, ' ').trim() ||
     $('meta[property="og:title"]').attr('content')?.trim() ||
     'مسلسل';
   const cover =
     toAbsoluteUrl($('meta[property="og:image"]').attr('content'), seriesUrl) ||
-    toAbsoluteUrl($('.poster img, .cover img, article img').first().attr('src'), seriesUrl);
+    extractCardPoster($('.poster, .cover, .single-poster, article').first(), seriesUrl);
   const story =
     $('meta[property="og:description"]').attr('content')?.trim() ||
-    $('.story, .description, .entry-content p').first().text().trim() ||
+    $('.story, .description, .entry-content p, .sinopsis, .plot').first().text().trim() ||
     '';
+
+  const cast: string[] = [];
+  $('.cast a, .actors a, .stars a, [itemprop="actor"]').each((_, node) => {
+    const actor = $(node).text().replace(/\s+/g, ' ').trim();
+    if (actor && actor.length > 1 && actor.length < 50 && !cast.includes(actor)) {
+      cast.push(actor);
+    }
+  });
 
   const episodes: MediaItem[] = [];
   const seen = new Set<string>();
-  $('a[href]').each((_, node) => {
-    const a = $(node);
-    const href = toAbsoluteUrl(a.attr('href'), seriesUrl);
-    const text = a.text().replace(/\s+/g, ' ').trim();
+
+  const registerEpisode = (href: string, text: string, epPoster: string) => {
     if (!href || !href.startsWith(origin) || seen.has(href) || href === seriesUrl) return;
     if (!/حلقة|حلقه|episode|ep/i.test(`${text} ${href}`)) return;
     seen.add(href);
@@ -440,10 +592,29 @@ export async function scrapeExternalSeriesDetail(seriesUrl: string): Promise<Ser
       id: Buffer.from(href).toString('base64url'),
       title: text || `الحلقة ${epNum || episodes.length + 1}`,
       url: href,
-      poster: cover,
+      poster: epPoster || cover,
       type: 'episode',
       ...(epNum ? {episodeNumber: epNum} : {}),
     });
+  };
+
+  $('.block-post, .posterThumb, .episode, .ep-item, .episodes-list li, article').each((_, node) => {
+    const el = $(node);
+    const a = el.is('a') ? el : el.find('a[href]').first();
+    const href = toAbsoluteUrl(a.attr('href'), seriesUrl);
+    const text =
+      el.find('.title, .Title, h2, h3, h4').first().text().replace(/\s+/g, ' ').trim() ||
+      a.attr('title')?.trim() ||
+      a.text().replace(/\s+/g, ' ').trim();
+    const epPoster = extractCardPoster(el, seriesUrl) || cover;
+    registerEpisode(href, text, epPoster);
+  });
+
+  $('a[href]').each((_, node) => {
+    const a = $(node);
+    const href = toAbsoluteUrl(a.attr('href'), seriesUrl);
+    const text = a.text().replace(/\s+/g, ' ').trim();
+    registerEpisode(href, text, cover);
   });
 
   episodes.sort((a, b) => Number(a.episodeNumber || 0) - Number(b.episodeNumber || 0));
@@ -453,7 +624,7 @@ export async function scrapeExternalSeriesDetail(seriesUrl: string): Promise<Ser
     url: seriesUrl,
     cover,
     story,
-    cast: [],
+    cast: cast.slice(0, 12),
     episodes,
   };
 }

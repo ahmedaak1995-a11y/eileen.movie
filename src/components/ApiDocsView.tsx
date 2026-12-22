@@ -392,9 +392,9 @@ export async function fetchPlaybackStream(id) {
       </div>
 
       {/* Ready-to-Download App Integration Files */}
-      <div className="rounded-2xl bg-[#10121B] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+      <div className="rounded-2xl bg-[#100608] border border-white/[0.08] p-4 sm:p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-white">
-          <FileCode2 className="w-4 h-4 text-amber-400" />
+          <FileCode2 className="w-4 h-4 text-rose-400" />
           <span>ملفات الربط الجاهزة للتطبيق — الإصدار الثالث (SDK v3.0.0)</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
@@ -410,7 +410,7 @@ export async function fetchPlaybackStream(id) {
               key={file.id}
               href={`/api/v3/sdk/${file.id}?download=1`}
               download={file.id}
-              className="tv-focusable flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.04] hover:bg-amber-500/15 border border-white/10 hover:border-amber-400/40 transition-colors"
+              className="tv-focusable flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.04] hover:bg-red-600/15 border border-white/10 hover:border-red-500/45 transition-colors"
             >
               <div className="min-w-0">
                 <p className="text-xs font-bold text-white truncate">{file.label}</p>
@@ -418,7 +418,7 @@ export async function fetchPlaybackStream(id) {
                   {file.sub}
                 </p>
               </div>
-              <Download className="w-4 h-4 text-amber-400 shrink-0" />
+              <Download className="w-4 h-4 text-rose-400 shrink-0" />
             </a>
           ))}
         </div>
@@ -428,7 +428,7 @@ export async function fetchPlaybackStream(id) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-2.5">
           <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 mb-3">
-            <Terminal className="w-4 h-4 text-amber-400" />
+            <Terminal className="w-4 h-4 text-rose-400" />
             <span>نقاط النهاية (Endpoints v3)</span>
           </h2>
           {endpoints.map((ep) => {
@@ -438,8 +438,8 @@ export async function fetchPlaybackStream(id) {
                 key={ep.id}
                 className={`rounded-2xl border p-3.5 sm:p-4 transition-all ${
                   isActive
-                    ? 'bg-gradient-to-l from-amber-500/12 to-rose-500/10 border-amber-400/50'
-                    : 'bg-[#10121B] border-white/[0.07] hover:border-white/20'
+                    ? 'bg-gradient-to-l from-[#E50914]/15 to-[#7A0008]/10 border-red-500/50'
+                    : 'bg-[#100608] border-white/[0.07] hover:border-white/20'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -454,7 +454,7 @@ export async function fetchPlaybackStream(id) {
                   <button
                     type="button"
                     onClick={() => void runLiveTest(ep)}
-                    className="tv-focusable shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-amber-500 hover:text-black text-zinc-100 text-xs font-semibold transition-colors cursor-pointer"
+                    className="tv-focusable shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-red-600 hover:text-white text-zinc-100 text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current" />
                     <span>تجربة</span>
@@ -474,7 +474,7 @@ export async function fetchPlaybackStream(id) {
               <div className="flex items-center gap-2.5 min-w-0" dir="ltr">
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
-                    testStatus && testStatus < 400 ? 'bg-emerald-400' : 'bg-amber-400'
+                    testStatus && testStatus < 400 ? 'bg-emerald-400' : 'bg-red-500'
                   }`}
                 />
                 <code className="font-mono text-xs text-zinc-200 truncate">{testUrl}</code>
@@ -513,7 +513,7 @@ export async function fetchPlaybackStream(id) {
           <div className="rounded-2xl bg-[#0B0D14] border border-white/[0.09] overflow-hidden">
             <div className="px-4 py-3 bg-[#121521] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-bold text-white">
-                <Code2 className="w-4 h-4 text-amber-400" />
+                <Code2 className="w-4 h-4 text-rose-400" />
                 <span>أمثلة الربط السريع بتطبيقك (v3)</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -524,7 +524,7 @@ export async function fetchPlaybackStream(id) {
                     onClick={() => setCodeLang(lang)}
                     className={`tv-focusable px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                       codeLang === lang
-                        ? 'bg-amber-400 text-black font-bold'
+                        ? 'bg-red-600 text-white font-bold'
                         : 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1]'
                     }`}
                   >
@@ -544,7 +544,7 @@ export async function fetchPlaybackStream(id) {
               </button>
               <pre
                 dir="ltr"
-                className="p-4 pt-12 text-xs font-mono text-amber-100/90 overflow-x-auto leading-relaxed"
+                className="p-4 pt-12 text-xs font-mono text-rose-100/90 overflow-x-auto leading-relaxed"
               >
                 {snippets[codeLang].code}
               </pre>

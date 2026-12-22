@@ -56,7 +56,7 @@ const JOB_META: Record<
   upstream_sync: {
     label: 'سيرفر جلب المصدر الرئيسي',
     icon: RefreshCw,
-    accent: 'text-amber-400',
+    accent: 'text-rose-400',
   },
   external_sources: {
     label: 'سيكربت المصادر الخارجية',
@@ -159,7 +159,7 @@ export function DatabaseAutomationTab({
     if (job.running || runningJobId === job.id || runningJobId === 'all') {
       return {
         text: 'يعمل الآن',
-        className: 'text-amber-300 bg-amber-500/15 border-amber-500/35',
+        className: 'text-rose-300 bg-red-600/15 border-red-500/35',
         icon: RefreshCw,
         spin: true,
       };
@@ -175,7 +175,7 @@ export function DatabaseAutomationTab({
     if (job.lastStatus === 'warn') {
       return {
         text: 'تحذير',
-        className: 'text-amber-300 bg-amber-500/15 border-amber-500/35',
+        className: 'text-rose-300 bg-red-600/15 border-red-500/35',
         icon: AlertTriangle,
         spin: false,
       };
@@ -210,7 +210,7 @@ export function DatabaseAutomationTab({
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
                 sseConnected
                   ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-red-600/15 border-red-500/35 text-rose-300'
               }`}
             >
               <Radio className={`w-3.5 h-3.5 ${sseConnected ? 'animate-pulse' : ''}`} />
@@ -226,7 +226,7 @@ export function DatabaseAutomationTab({
           type="button"
           disabled={runningJobId !== null}
           onClick={() => void onRunJob('all')}
-          className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 hover:brightness-110 text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] hover:brightness-110 text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer disabled:opacity-60"
         >
           <RefreshCw className={`w-4 h-4 ${runningJobId === 'all' ? 'animate-spin' : ''}`} />
           <span>{runningJobId === 'all' ? 'جاري تحديث الكل...' : 'تحديث كل السيرفرات والسيكربتات'}</span>
@@ -238,7 +238,7 @@ export function DatabaseAutomationTab({
         className={`rounded-2xl border p-5 space-y-4 ${
           isCloudAdmin
             ? 'bg-[#09120E] border-emerald-500/35'
-            : 'bg-[#120A0C] border-amber-500/35'
+            : 'bg-[#120A0C] border-red-500/35'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -247,7 +247,7 @@ export function DatabaseAutomationTab({
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
                 isCloudAdmin
                   ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : 'bg-red-600/15 border-red-500/35 text-rose-300'
               }`}
             >
               {isCloudAdmin ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
@@ -276,7 +276,7 @@ export function DatabaseAutomationTab({
                 ) : cloudUser ? (
                   <>
                     الحساب الحالي{' '}
-                    <span dir="ltr" className="font-mono text-amber-300">
+                    <span dir="ltr" className="font-mono text-rose-300">
                       {cloudUser.email}
                     </span>{' '}
                     لا يملك صلاحية الكتابة الإدارية. سجّل الدخول بحساب{' '}
@@ -288,7 +288,7 @@ export function DatabaseAutomationTab({
                 ) : (
                   <>
                     سجّل الدخول بحساب Google المعتمد للإدارة{' '}
-                    <span dir="ltr" className="font-mono text-amber-300">
+                    <span dir="ltr" className="font-mono text-rose-300">
                       {adminEmailHint}
                     </span>{' '}
                     لتفعيل القراءة والكتابة المباشرة في قاعدة بيانات Firestore ومزامنتها لحظياً مع السيرفر.
@@ -545,7 +545,7 @@ export function DatabaseAutomationTab({
                     {isErr ? (
                       <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
                     ) : isWarn ? (
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                     ) : (
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     )}

@@ -9,6 +9,7 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
@@ -59,7 +60,11 @@ import {ApiDocsView} from './ApiDocsView.tsx';
 import {CinematicIntro} from './CinematicIntro.tsx';
 import {DatabaseAutomationTab} from './DatabaseAutomationTab.tsx';
 import {PlayerWatermark} from './PlayerWatermark.tsx';
-import {DEFAULT_INTRO_VIDEO_URL, EILIN_LOGO_URL} from '../lib/branding.ts';
+import {
+  DEFAULT_APP_DOWNLOAD_URL,
+  DEFAULT_INTRO_VIDEO_URL,
+  EILIN_LOGO_URL,
+} from '../lib/branding.ts';
 import {auth, signInWithGoogle, signOutAccount} from '../lib/firebase.ts';
 import {
   ADMIN_EMAIL,
@@ -1283,8 +1288,8 @@ export function AdminDashboard({
 
   if (sessionLoading) {
     return (
-      <div className="min-h-dvh bg-[#07080D] flex items-center justify-center">
-        <div className="w-10 h-10 rounded-full border-2 border-amber-400/20 border-t-amber-400 animate-spin" />
+      <div className="min-h-dvh bg-[#050304] flex items-center justify-center">
+        <div className="w-10 h-10 rounded-full border-2 border-red-500/25 border-t-red-500 animate-spin" />
       </div>
     );
   }
@@ -1294,9 +1299,9 @@ export function AdminDashboard({
     return (
       <div
         dir="rtl"
-        className="min-h-dvh bg-[#07080D] text-[#F4F5F8] flex flex-col items-center justify-center p-4 sm:p-6"
+        className="min-h-dvh bg-[#050304] text-[#F4F5F8] flex flex-col items-center justify-center p-4 sm:p-6"
       >
-        <div className="w-full max-w-md rounded-3xl bg-[#10121B] border border-white/[0.08] p-6 sm:p-8 shadow-2xl space-y-6 animate-view-enter">
+        <div className="w-full max-w-md rounded-3xl bg-[#100608] border border-white/[0.08] p-6 sm:p-8 shadow-2xl space-y-6 animate-view-enter">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <img
@@ -1317,7 +1322,7 @@ export function AdminDashboard({
           </div>
 
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-400">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-rose-400">
               <ShieldCheck className="w-4 h-4" />
               <span>بوابة الإدارة المخفية</span>
             </div>
@@ -1344,7 +1349,7 @@ export function AdminDashboard({
                 value={usernameInput}
                 onChange={(e) => setUsernameInput(e.target.value)}
                 placeholder="اسم المستخدم"
-                className="w-full min-h-[44px] px-4 rounded-xl bg-[#07080D] border border-white/10 focus:border-amber-400 text-sm text-white focus:outline-none"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[#050304] border border-white/10 focus:border-red-500 text-sm text-white focus:outline-none"
               />
             </div>
 
@@ -1360,7 +1365,7 @@ export function AdminDashboard({
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder="••••••••"
-                className="w-full min-h-[44px] px-4 rounded-xl bg-[#07080D] border border-white/10 focus:border-amber-400 text-sm text-white focus:outline-none"
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[#050304] border border-white/10 focus:border-red-500 text-sm text-white focus:outline-none"
               />
             </div>
 
@@ -1373,7 +1378,7 @@ export function AdminDashboard({
             <button
               type="submit"
               disabled={authSubmitting}
-              className="w-full min-h-[48px] rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 hover:brightness-110 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] hover:brightness-110 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-60"
             >
               <Lock className="w-4 h-4" />
               <span>
@@ -1404,9 +1409,9 @@ export function AdminDashboard({
   ];
 
   return (
-    <div dir="rtl" className="min-h-dvh bg-[#07080D] text-[#F4F5F8] flex flex-col lg:flex-row">
+    <div dir="rtl" className="min-h-dvh bg-[#050304] text-[#F4F5F8] flex flex-col lg:flex-row">
       {/* Sidebar */}
-      <aside className="lg:w-64 shrink-0 bg-[#0B0D15] border-b lg:border-b-0 lg:border-l border-white/[0.08] p-4 flex flex-col justify-between gap-6">
+      <aside className="lg:w-64 shrink-0 bg-[#0A0406] border-b lg:border-b-0 lg:border-l border-white/[0.08] p-4 flex flex-col justify-between gap-6">
         <div className="space-y-6">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/[0.07]">
             <div className="flex items-center gap-2.5">
@@ -1417,7 +1422,7 @@ export function AdminDashboard({
               />
               <div>
                 <p className="text-sm font-bold text-white">إدارة أيلين</p>
-                <p className="text-[11px] text-amber-400 font-mono-nums">{adminUser}</p>
+                <p className="text-[11px] text-rose-400 font-mono-nums">{adminUser}</p>
               </div>
             </div>
             <button
@@ -1440,11 +1445,11 @@ export function AdminDashboard({
                   onClick={() => setActiveTab(t.id)}
                   className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-gradient-to-l from-amber-500/20 to-rose-500/15 border border-amber-400/40 text-white'
+                      ? 'bg-gradient-to-l from-[#E50914]/25 to-[#7A0008]/15 border border-red-500/45 text-white'
                       : 'text-zinc-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-400' : ''}`} />
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-rose-400' : ''}`} />
                   <span>{t.label}</span>
                 </button>
               );
@@ -1489,7 +1494,7 @@ export function AdminDashboard({
 
         {dashLoading && !dashboard ? (
           <div className="py-20 flex items-center justify-center">
-            <div className="w-8 h-8 rounded-full border-2 border-amber-400/20 border-t-amber-400 animate-spin" />
+            <div className="w-8 h-8 rounded-full border-2 border-red-500/25 border-t-red-500 animate-spin" />
           </div>
         ) : (
           dashboard && (
@@ -1532,7 +1537,7 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={handleForceSync}
-                      className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
                     >
                       <RefreshCw className="w-4 h-4" />
                       <span>مزامنة فورية من المصدر</span>
@@ -1550,7 +1555,7 @@ export function AdminDashboard({
                     ].map((stat) => (
                       <div
                         key={stat.label}
-                        className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-4 space-y-1"
+                        className="rounded-2xl bg-[#100608] border border-white/[0.07] p-4 space-y-1"
                       >
                         <p className="text-xs text-zinc-400">{stat.label}</p>
                         <p className="text-2xl font-bold text-white font-mono-nums">{stat.val}</p>
@@ -1558,12 +1563,12 @@ export function AdminDashboard({
                     ))}
                   </div>
 
-                  <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3">
+                  <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3">
                     <h2 className="text-sm sm:text-base font-bold text-white">حالة المنصة والربط</h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
                       <div className="flex items-center justify-between py-2 border-b border-white/[0.06]">
                         <span className="text-zinc-400">المصدر الرئيسي</span>
-                        <span dir="ltr" className="font-mono text-amber-300">
+                        <span dir="ltr" className="font-mono text-rose-300">
                           {dashboard.system.upstreamSource}
                         </span>
                       </div>
@@ -1688,6 +1693,56 @@ export function AdminDashboard({
                           placeholder={DEFAULT_INTRO_VIDEO_URL}
                           className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white font-mono"
                         />
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                        <label className="text-xs text-zinc-400 flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Download className="w-3.5 h-3.5 text-rose-400" />
+                            <span>رابط تحميل التطبيق (داخل قسم تحميل التطبيق)</span>
+                          </span>
+                          <span className="inline-flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>الافتراضي</span>
+                            </button>
+                            <a
+                              href={
+                                /^https?:\/\//i.test((settingsDraft.appDownloadUrl || '').trim())
+                                  ? (settingsDraft.appDownloadUrl || '').trim()
+                                  : DEFAULT_APP_DOWNLOAD_URL
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>اختبار</span>
+                            </a>
+                          </span>
+                        </label>
+                        <input
+                          type="url"
+                          dir="ltr"
+                          value={settingsDraft.appDownloadUrl ?? DEFAULT_APP_DOWNLOAD_URL}
+                          onChange={(e) =>
+                            setSettingsDraft({...settingsDraft, appDownloadUrl: e.target.value})
+                          }
+                          placeholder={DEFAULT_APP_DOWNLOAD_URL}
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 focus:border-red-500 focus:outline-none text-xs text-white font-mono"
+                        />
+                        <p className="text-[11px] text-zinc-500">
+                          يُفتح هذا الرابط مباشرة عند ضغط المستخدم على أيقونة ايلين داخل قسم تحميل التطبيق (يدعم روابط https/http فقط).
+                        </p>
                       </div>
 
                       <div className="space-y-2">
@@ -2216,10 +2271,10 @@ export function AdminDashboard({
                   {/* Add Custom Media */}
                   <form
                     onSubmit={handleCreateCustomMedia}
-                    className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4"
+                    className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-4"
                   >
                     <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                      <Plus className="w-4 h-4 text-amber-400" />
+                      <Plus className="w-4 h-4 text-rose-400" />
                       <span>إضافة فيلم / مسلسل / حلقة حصرية مباشرة</span>
                     </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2229,12 +2284,12 @@ export function AdminDashboard({
                         placeholder="عنوان العمل..."
                         value={customTitle}
                         onChange={(e) => setCustomTitle(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <select
                         value={customType}
                         onChange={(e) => setCustomType(e.target.value as MediaType)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       >
                         <option value="movie">فيلم</option>
                         <option value="series">مسلسل</option>
@@ -2245,28 +2300,28 @@ export function AdminDashboard({
                         placeholder="الشارة (مثل: حصري 4K)"
                         value={customBadge}
                         onChange={(e) => setCustomBadge(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <input
                         type="url"
                         placeholder="رابط البوستر العمودي (HTTPS)"
                         value={customPoster}
                         onChange={(e) => setCustomPoster(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <input
                         type="url"
                         placeholder="رابط الغلاف العريض للواجهة (اختياري)"
                         value={customWidePoster}
                         onChange={(e) => setCustomWidePoster(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <input
                         type="text"
                         placeholder="طاقم العمل (مفصولاً بفاصلة)"
                         value={customCast}
                         onChange={(e) => setCustomCast(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                     </div>
 
@@ -2275,7 +2330,7 @@ export function AdminDashboard({
                       placeholder="القصة والوصف..."
                       value={customStory}
                       onChange={(e) => setCustomStory(e.target.value)}
-                      className="w-full p-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                      className="w-full p-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                     />
 
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-center">
@@ -2285,7 +2340,7 @@ export function AdminDashboard({
                           placeholder="اسم الحلقة الأولى"
                           value={customEpTitle}
                           onChange={(e) => setCustomEpTitle(e.target.value)}
-                          className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                       )}
                       <input
@@ -2293,14 +2348,14 @@ export function AdminDashboard({
                         placeholder="اسم السيرفر"
                         value={customServerLabel}
                         onChange={(e) => setCustomServerLabel(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <select
                         value={customServerMode}
                         onChange={(e) =>
                           setCustomServerMode(e.target.value as 'hls' | 'mp4' | 'iframe')
                         }
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       >
                         <option value="hls">بث مباشر HLS (.m3u8)</option>
                         <option value="mp4">ملف مباشر MP4</option>
@@ -2311,7 +2366,7 @@ export function AdminDashboard({
                         placeholder="رابط البث المباشر (m3u8 / mp4 / embed)"
                         value={customServerUrl}
                         onChange={(e) => setCustomServerUrl(e.target.value)}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                     </div>
 
@@ -2321,13 +2376,13 @@ export function AdminDashboard({
                           type="checkbox"
                           checked={customFeatured}
                           onChange={(e) => setCustomFeatured(e.target.checked)}
-                          className="w-4 h-4 accent-amber-400"
+                          className="w-4 h-4 accent-red-500"
                         />
                         <span>عرض في المختارات الرئيسية بالواجهة والتطبيق</span>
                       </label>
                       <button
                         type="submit"
-                        className="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white text-xs sm:text-sm font-bold cursor-pointer"
+                        className="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white text-xs sm:text-sm font-bold cursor-pointer"
                       >
                         نشر العمل في المنصة
                       </button>
@@ -2336,8 +2391,8 @@ export function AdminDashboard({
 
                   {/* Custom Media Table */}
                   {dashboard.snapshot.customMedia.length > 0 && (
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3">
-                      <h2 className="text-sm font-bold text-amber-300">
+                    <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3">
+                      <h2 className="text-sm font-bold text-rose-300">
                         الأعمال الحصرية المضافة ({dashboard.snapshot.customMedia.length})
                       </h2>
                       <div className="divide-y divide-white/[0.06]">
@@ -2370,7 +2425,7 @@ export function AdminDashboard({
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <form
                       onSubmit={handleAddCurated}
-                      className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3"
+                      className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3"
                     >
                       <h2 className="text-sm font-bold text-white flex items-center gap-2">
                         <Radio className="w-4 h-4 text-rose-400" />
@@ -2382,7 +2437,7 @@ export function AdminDashboard({
                         placeholder="عنوان العمل"
                         value={curatedTitle}
                         onChange={(e) => setCuratedTitle(e.target.value)}
-                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <input
                         type="url"
@@ -2390,7 +2445,7 @@ export function AdminDashboard({
                         placeholder="رابط العمل من المصدر (https://qeseh.net/...)"
                         value={curatedUrl}
                         onChange={(e) => setCuratedUrl(e.target.value)}
-                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <input
@@ -2398,12 +2453,12 @@ export function AdminDashboard({
                           placeholder="رابط البوستر"
                           value={curatedPoster}
                           onChange={(e) => setCuratedPoster(e.target.value)}
-                          className="min-h-[40px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                         <select
                           value={curatedType}
                           onChange={(e) => setCuratedType(e.target.value as MediaType)}
-                          className="min-h-[40px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         >
                           <option value="series">مسلسل</option>
                           <option value="movie">فيلم</option>
@@ -2415,11 +2470,11 @@ export function AdminDashboard({
                         placeholder="الشارة"
                         value={curatedBadge}
                         onChange={(e) => setCuratedBadge(e.target.value)}
-                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[40px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                       <button
                         type="submit"
-                        className="w-full min-h-[42px] rounded-xl bg-amber-500 text-black font-bold text-xs sm:text-sm cursor-pointer"
+                        className="w-full min-h-[42px] rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm cursor-pointer"
                       >
                         تثبيت في المختارات
                       </button>
@@ -2427,7 +2482,7 @@ export function AdminDashboard({
 
                     {/* Curated List & Hidden URLs */}
                     <div className="space-y-4">
-                      <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3">
+                      <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3">
                         <h2 className="text-sm font-bold text-white">
                           المختارات المثبتة ({dashboard.snapshot.curatedOverrides.length})
                         </h2>
@@ -2440,7 +2495,7 @@ export function AdminDashboard({
                             {dashboard.snapshot.curatedOverrides.map((c: MediaItem, idx: number) => (
                               <div
                                 key={c.url}
-                                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#07080D] border border-white/[0.06]"
+                                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.06]"
                               >
                                 <span className="text-xs font-bold text-white truncate flex-1">
                                   {c.title}
@@ -2477,7 +2532,7 @@ export function AdminDashboard({
                         )}
                       </div>
 
-                      <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3">
+                      <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3">
                         <h2 className="text-sm font-bold text-white">إخفاء روابط من الكتالوج</h2>
                         <div className="flex gap-2">
                           <input
@@ -2485,7 +2540,7 @@ export function AdminDashboard({
                             placeholder="https://qeseh.net/..."
                             value={hideUrlInput}
                             onChange={(e) => setHideUrlInput(e.target.value)}
-                            className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#07080D] border border-white/10 text-xs text-white"
+                            className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
                           />
                           <button
                             type="button"
@@ -2500,7 +2555,7 @@ export function AdminDashboard({
                             {dashboard.snapshot.hiddenUrls.map((u) => (
                               <div
                                 key={u}
-                                className="flex items-center justify-between gap-2 text-xs text-zinc-400 bg-[#07080D] px-3 py-1.5 rounded-lg"
+                                className="flex items-center justify-between gap-2 text-xs text-zinc-400 bg-[#050304] px-3 py-1.5 rounded-lg"
                               >
                                 <span dir="ltr" className="truncate">
                                   {u}
@@ -2508,7 +2563,7 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={() => handleToggleHidden(u, false)}
-                                  className="text-amber-300 hover:underline shrink-0 cursor-pointer"
+                                  className="text-rose-300 hover:underline shrink-0 cursor-pointer"
                                 >
                                   إظهار
                                 </button>
@@ -2537,10 +2592,10 @@ export function AdminDashboard({
                   {/* Source Inspector Form */}
                   <form
                     onSubmit={handleInspectExternalSource}
-                    className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4"
+                    className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-4"
                   >
                     <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                      <Globe className="w-4 h-4 text-amber-400" />
+                      <Globe className="w-4 h-4 text-rose-400" />
                       <span>إضافة وفحص مصدر خارجي جديد</span>
                     </h2>
                     <div className="flex flex-col sm:flex-row gap-3">
@@ -2551,12 +2606,12 @@ export function AdminDashboard({
                         placeholder="https://example-cinema.com"
                         value={sourceInspectUrl}
                         onChange={(e) => setSourceInspectUrl(e.target.value)}
-                        className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white focus:border-amber-400 focus:outline-none"
+                        className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#050304] border border-white/10 text-sm text-white focus:border-red-500 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={inspectingSource}
-                        className="btn-cinema-primary min-h-[44px] px-6 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0"
+                        className="btn-cinema-primary min-h-[44px] px-6 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         {inspectingSource ? 'جاري فحص الموقع...' : 'فحص واستخراج الأقسام'}
                       </button>
@@ -2565,7 +2620,7 @@ export function AdminDashboard({
 
                   {/* Discovered Sections & Preview */}
                   {inspectedSource && (
-                    <div className="rounded-2xl bg-[#10121B] border border-amber-400/35 p-5 space-y-5 animate-view-enter">
+                    <div className="rounded-2xl bg-[#100608] border border-red-500/35 p-5 space-y-5 animate-view-enter">
                       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
                         <div className="space-y-1">
                           <label className="text-xs text-zinc-400 block">اسم المصدر في المنصة</label>
@@ -2575,7 +2630,7 @@ export function AdminDashboard({
                             onChange={(e) =>
                               setInspectedSource({...inspectedSource, name: e.target.value})
                             }
-                            className="min-h-[38px] px-3 rounded-lg bg-[#07080D] border border-white/15 text-sm font-bold text-white"
+                            className="min-h-[38px] px-3 rounded-lg bg-[#050304] border border-white/15 text-sm font-bold text-white"
                           />
                         </div>
                         <button
@@ -2589,14 +2644,14 @@ export function AdminDashboard({
                       </div>
 
                       <div className="space-y-2.5">
-                        <h3 className="text-xs sm:text-sm font-bold text-amber-300">
+                        <h3 className="text-xs sm:text-sm font-bold text-rose-300">
                           الأقسام المستخرجة ({inspectedSource.sections.length})
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           {inspectedSource.sections.map((sec, idx) => (
                             <div
                               key={sec.id}
-                              className="p-3 rounded-xl bg-[#07080D] border border-white/[0.07] flex items-center justify-between gap-2"
+                              className="p-3 rounded-xl bg-[#050304] border border-white/[0.07] flex items-center justify-between gap-2"
                             >
                               <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                                 <input
@@ -2607,7 +2662,7 @@ export function AdminDashboard({
                                     copy[idx] = {...sec, enabled: e.target.checked};
                                     setInspectedSource({...inspectedSource, sections: copy});
                                   }}
-                                  className="w-4 h-4 accent-amber-400 shrink-0"
+                                  className="w-4 h-4 accent-red-500 shrink-0"
                                 />
                                 <div className="min-w-0">
                                   <p className="text-xs sm:text-sm font-bold text-white truncate">
@@ -2628,7 +2683,7 @@ export function AdminDashboard({
                                   };
                                   setInspectedSource({...inspectedSource, sections: copy});
                                 }}
-                                className="min-h-[34px] px-2.5 rounded-lg bg-[#10121B] border border-white/10 text-xs text-amber-300 shrink-0"
+                                className="min-h-[34px] px-2.5 rounded-lg bg-[#100608] border border-white/10 text-xs text-rose-300 shrink-0"
                               >
                                 <option value="section">قسم مستقل بالرئيسية</option>
                                 <option value="series">دمج في المسلسلات</option>
@@ -2649,7 +2704,7 @@ export function AdminDashboard({
                             {inspectedSource.previewItems.slice(0, 6).map((item) => (
                               <div
                                 key={item.id}
-                                className="rounded-xl bg-[#07080D] border border-white/[0.06] overflow-hidden"
+                                className="rounded-xl bg-[#050304] border border-white/[0.06] overflow-hidden"
                               >
                                 <img
                                   src={item.poster}
@@ -2669,7 +2724,7 @@ export function AdminDashboard({
                   )}
 
                   {/* Registered External Sources List */}
-                  <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                  <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-4">
                     <div className="flex items-center justify-between gap-3">
                       <h2 className="text-sm sm:text-base font-bold text-white">
                         المصادر المربوطة حالياً ({dashboard.snapshot.externalSources.length})
@@ -2677,7 +2732,7 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={handleForceSync}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-amber-300 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-rose-300 cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         <span>مزامنة ومنع التكرار الآن</span>
@@ -2693,7 +2748,7 @@ export function AdminDashboard({
                         {dashboard.snapshot.externalSources.map((src) => (
                           <div
                             key={src.id}
-                            className="p-4 rounded-xl bg-[#07080D] border border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            className="p-4 rounded-xl bg-[#050304] border border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
                             <div className="space-y-1 min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
@@ -2754,7 +2809,7 @@ export function AdminDashboard({
                   </h1>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-3">
+                    <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-3">
                       <h2 className="text-sm font-bold text-white">أولوية وحالة السيرفرات</h2>
                       <p className="text-xs text-zinc-400">
                         يتحكم هذا الترتيب في السيرفر الافتراضي داخل مشغل أيلين وواجهات API التطبيق.
@@ -2765,10 +2820,10 @@ export function AdminDashboard({
                           return (
                             <div
                               key={srvKey}
-                              className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#07080D] border border-white/[0.06]"
+                              className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#050304] border border-white/[0.06]"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="font-mono-nums text-xs text-amber-400 w-5">
+                                <span className="font-mono-nums text-xs text-rose-400 w-5">
                                   {idx + 1}.
                                 </span>
                                 <span
@@ -2824,9 +2879,9 @@ export function AdminDashboard({
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4">
+                    <div className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-4">
                       <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                        <Search className="w-4 h-4 text-amber-400" />
+                        <Search className="w-4 h-4 text-rose-400" />
                         <span>فحص سحب السيرفرات لأي حلقة أو فيلم</span>
                       </h2>
                       <form onSubmit={handleProbeServers} className="flex gap-2">
@@ -2836,12 +2891,12 @@ export function AdminDashboard({
                           placeholder="https://qeseh.net/..."
                           value={probeUrl}
                           onChange={(e) => setProbeUrl(e.target.value)}
-                          className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-xs sm:text-sm text-white"
+                          className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-xs sm:text-sm text-white"
                         />
                         <button
                           type="submit"
                           disabled={probing}
-                          className="px-4 rounded-xl bg-amber-500 text-black font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
+                          className="px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
                         >
                           {probing ? 'جاري الفحص...' : 'فحص'}
                         </button>
@@ -2854,10 +2909,10 @@ export function AdminDashboard({
                             {probeResult.resolvedStreams.map((st, idx) => (
                               <div
                                 key={`${st.name}-${idx}`}
-                                className="p-3 rounded-xl bg-[#07080D] border border-white/[0.06] space-y-1"
+                                className="p-3 rounded-xl bg-[#050304] border border-white/[0.06] space-y-1"
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-bold text-amber-300">
+                                  <span className="text-xs font-bold text-rose-300">
                                     {st.label || st.name}
                                   </span>
                                   <span className="text-[11px] font-mono text-emerald-300">
@@ -3165,7 +3220,7 @@ export function AdminDashboard({
                   </h1>
                   <form
                     onSubmit={handleChangePassword}
-                    className="rounded-2xl bg-[#10121B] border border-white/[0.07] p-5 space-y-4"
+                    className="rounded-2xl bg-[#100608] border border-white/[0.07] p-5 space-y-4"
                   >
                     <div className="space-y-1.5">
                       <label className="text-xs text-zinc-400">كلمة المرور الحالية</label>
@@ -3174,7 +3229,7 @@ export function AdminDashboard({
                         required
                         value={currentPassInput}
                         onChange={(e) => setCurrentPassInput(e.target.value)}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -3184,7 +3239,7 @@ export function AdminDashboard({
                         required
                         value={newUserInput}
                         onChange={(e) => setNewUserInput(e.target.value)}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -3194,12 +3249,12 @@ export function AdminDashboard({
                         required
                         value={newPassInput}
                         onChange={(e) => setNewPassInput(e.target.value)}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#07080D] border border-white/10 text-sm text-white"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                       />
                     </div>
                     <button
                       type="submit"
-                      className="min-h-[44px] px-6 rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 text-white font-bold text-sm cursor-pointer"
+                      className="min-h-[44px] px-6 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm cursor-pointer"
                     >
                       تحديث بيانات الدخول
                     </button>

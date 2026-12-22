@@ -1,5 +1,9 @@
 import type {HomeCatalog, SiteSettings} from '../types.ts';
-import {DEFAULT_INTRO_VIDEO_URL, EILIN_LOGO_URL} from './branding.ts';
+import {
+  DEFAULT_APP_DOWNLOAD_URL,
+  DEFAULT_INTRO_VIDEO_URL,
+  EILIN_LOGO_URL,
+} from './branding.ts';
 
 const HOME_CACHE_KEY = 'eilin_home_catalog_cache_v2';
 const SITE_CONFIG_CACHE_KEY = 'eilin_site_config_cache_v2';
@@ -42,6 +46,10 @@ export function normalizeSiteSettings(
       (incoming.introSubtitle ?? fallback.introSubtitle ?? 'عالم الدراما التركية').trim() ||
       'عالم الدراما التركية',
     introTextEffect: incoming.introTextEffect || fallback.introTextEffect || 'word-cascade',
+    appDownloadUrl: (() => {
+      const candidate = (incoming.appDownloadUrl ?? fallback.appDownloadUrl ?? '').trim();
+      return /^https?:\/\//i.test(candidate) ? candidate : DEFAULT_APP_DOWNLOAD_URL;
+    })(),
   };
 }
 

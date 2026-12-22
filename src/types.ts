@@ -172,6 +172,7 @@ export interface SiteSettings {
   disabledServers: string[];
   serverOrder: string[];
   externalAppBanner: string;
+  appDownloadUrl?: string;
 }
 
 export interface CustomServerEntry {

@@ -159,7 +159,8 @@ service cloud.firestore {
           'showPlayerWatermark', 'watermarkPosition', 'playerLogoEffect',
           'playerLogoSpeed', 'playerLogoSize', 'playerLogoOpacity',
           'playerLogoFrame', 'logoText', 'syncIntervalMinutes',
-          'disabledServers', 'serverOrder', 'externalAppBanner', 'updatedAt'
+          'disabledServers', 'serverOrder', 'externalAppBanner',
+          'appDownloadUrl', 'updatedAt'
         ])
         && data.siteName is string
         && data.siteName.size() >= 1
@@ -186,6 +187,7 @@ service cloud.firestore {
         && (!('disabledServers' in data) || (data.disabledServers is list && data.disabledServers.size() <= 30 && (data.disabledServers.size() == 0 || data.disabledServers[0] is string)))
         && (!('serverOrder' in data) || (data.serverOrder is list && data.serverOrder.size() <= 30 && (data.serverOrder.size() == 0 || data.serverOrder[0] is string)))
         && (!('externalAppBanner' in data) || (data.externalAppBanner is string && data.externalAppBanner.size() <= 180))
+        && (!('appDownloadUrl' in data) || isOptionalHttpUrl(data.appDownloadUrl, 500))
         && data.updatedAt is timestamp;
     }
 

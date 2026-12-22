@@ -653,6 +653,10 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
     disabledServers: (settings.disabledServers || []).map((s) => clampStr(s, 40)).filter(Boolean).slice(0, 30),
     serverOrder: (settings.serverOrder || []).map((s) => clampStr(s, 40)).filter(Boolean).slice(0, 30),
     externalAppBanner: clampStr(settings.externalAppBanner, 180),
+    appDownloadUrl: (() => {
+      const raw = clampStr(settings.appDownloadUrl, 500);
+      return /^https?:\/\//i.test(raw) ? raw : '';
+    })(),
     updatedAt: serverTimestamp(),
   };
   try {

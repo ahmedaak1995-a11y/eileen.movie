@@ -3,10 +3,16 @@ import {createPortal} from 'react-dom';
 import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 import {
+  FastForward,
   Maximize,
   Minimize,
+  Pause,
+  Play,
   RefreshCw,
+  Rewind,
   SkipForward,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -259,6 +265,88 @@ export function CinemaPlayer({
   const [isEmbedFullscreen, setIsEmbedFullscreen] = useState(false);
   const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
   const [isIosDevice] = useState(() => detectIosTouchDevice());
+  const [seekHud, setSeekHud] = useState<{
+    direction: 'backward' | 'forward';
+    seconds: number;
+    seq: number;
+  } | null>(null);
+  const [statusHud, setStatusHud] = useState<{
+    kind: 'play' | 'pause' | 'volume' | 'mute' | 'next';
+    value?: number;
+    label: string;
+    seq: number;
+  } | null>(null);
+  const seekHudTimerRef = useRef<number | null>(null);
+  const statusHudTimerRef = useRef<number | null>(null);
+  const seekAccumRef = useRef<{direction: 'backward' | 'forward'; seconds: number; ts: number}>({
+    direction: 'forward',
+    seconds: 0,
+    ts: 0,
+  });
+  const lastTouchTapRef = useRef<{
+    time: number;
+    x: number;
+    y: number;
+    side: 'left' | 'right' | 'center';
+  } | null>(null);
+  const touchStartRef = useRef<{x: number; y: number; time: number} | null>(null);
+
+  const showSeekHud = useCallback((direction: 'backward' | 'forward', deltaSeconds = 10) => {
+    const now = Date.now();
+    const prev = seekAccumRef.current;
+    const isSameBurst = prev.direction === direction && now - prev.ts < 900;
+    const total = isSameBurst ? prev.seconds + deltaSeconds : deltaSeconds;
+    seekAccumRef.current = {direction, seconds: total, ts: now};
+    setSeekHud((cur) => ({direction, seconds: total, seq: (cur?.seq || 0) + 1}));
+    if (seekHudTimerRef.current) window.clearTimeout(seekHudTimerRef.current);
+    seekHudTimerRef.current = window.setTimeout(() => {
+      setSeekHud(null);
+    }, 850);
+  }, []);
+
+  const showStatusHud = useCallback(
+    (kind: 'play' | 'pause' | 'volume' | 'mute' | 'next', label: string, value?: number) => {
+      setStatusHud((cur) => ({kind, label, value, seq: (cur?.seq || 0) + 1}));
+      if (statusHudTimerRef.current) window.clearTimeout(statusHudTimerRef.current);
+      statusHudTimerRef.current = window.setTimeout(() => {
+        setStatusHud(null);
+      }, 900);
+    },
+    [],
+  );
+
+  const performRelativeSeek = useCallback(
+    (deltaSeconds: number) => {
+      const art = artRef.current;
+      if (!art) return;
+      const video = art.video;
+      const duration =
+        Number.isFinite(art.duration) && art.duration > 0
+          ? art.duration
+          : Number.isFinite(video?.duration) && video.duration > 0
+            ? video.duration
+            : 0;
+      const current = Number.isFinite(art.currentTime) ? art.currentTime : 0;
+      const target =
+        duration > 0
+          ? Math.max(0, Math.min(duration - 0.5, current + deltaSeconds))
+          : Math.max(0, current + deltaSeconds);
+      try {
+        art.seek = target;
+      } catch {
+        if (video) video.currentTime = target;
+      }
+      showSeekHud(deltaSeconds >= 0 ? 'forward' : 'backward', Math.abs(deltaSeconds));
+    },
+    [showSeekHud],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (seekHudTimerRef.current) window.clearTimeout(seekHudTimerRef.current);
+      if (statusHudTimerRef.current) window.clearTimeout(statusHudTimerRef.current);
+    };
+  }, []);
 
   const activeStream = streams[streamIdx] || null;
   const isLoading = loadingStream || externalLoading;
@@ -486,7 +574,7 @@ export function CinemaPlayer({
       aspectRatio: true,
       screenshot: false,
       setting: true,
-      hotkey: true,
+      hotkey: false,
       pip: true,
       mutex: true,
       backdrop: true,
@@ -843,24 +931,303 @@ export function CinemaPlayer({
     };
   }, [activeStream, forceProxy, isLoading, showingIframe, isIosDevice]);
 
-  // Smart TV Back / Escape exits embedded fullscreen cleanly
+  // Smart TV / Android TV remote control, Media Keys & Keyboard handler
   useEffect(() => {
+    const isInteractiveElement = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (el.isContentEditable) return true;
+      if (el.closest('.art-setting-panel, .art-contextmenu, .art-bottom, .art-controls, button, a, [role="button"]')) {
+        return true;
+      }
+      return false;
+    };
+
+    const isTextInputFocused = (): boolean => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
     const onKey = (e: KeyboardEvent) => {
+      const key = e.key;
+      const code = e.code;
+
+      // Always allow Escape / TV Back to exit embedded or native fullscreen cleanly first
       if (
-        e.key === 'Escape' ||
-        e.key === 'BrowserBack' ||
-        e.key === 'GoBack' ||
-        e.key === 'XF86Back'
+        key === 'Escape' ||
+        key === 'BrowserBack' ||
+        key === 'GoBack' ||
+        key === 'XF86Back' ||
+        key === 'Backspace'
       ) {
+        if (isTextInputFocused()) return;
         if (isEmbedFullscreen) {
           e.preventDefault();
+          e.stopPropagation();
           setIsEmbedFullscreen(false);
+          return;
         }
+        const art = artRef.current;
+        if (art && (art.fullscreen || art.fullscreenWeb)) {
+          e.preventDefault();
+          e.stopPropagation();
+          art.fullscreen = false;
+          art.fullscreenWeb = false;
+          return;
+        }
+        return;
+      }
+
+      if (showingIframe || isLoading || streamError) return;
+      const art = artRef.current;
+      if (!art) return;
+      if (isTextInputFocused()) return;
+
+      // Respond when player has focus, is fullscreen, OR focus sits neutrally on body
+      const activeEl = document.activeElement as HTMLElement | null;
+      const playerHasFocus = Boolean(
+        outerRef.current?.contains(activeEl) ||
+          art.fullscreen ||
+          art.fullscreenWeb ||
+          !activeEl ||
+          activeEl === document.body ||
+          activeEl === document.documentElement,
+      );
+      if (!playerHasFocus) return;
+
+      // Ignore modifiers like Ctrl+F / Alt+Arrow
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Seek forward +10s (D-Pad Right, MediaFastForward, L)
+      if (
+        key === 'ArrowRight' ||
+        key === 'MediaFastForward' ||
+        key === 'FastForward' ||
+        code === 'MediaFastForward' ||
+        key === 'l' ||
+        key === 'L'
+      ) {
+        if (activeEl?.closest('.art-setting-panel')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        performRelativeSeek(10);
+        return;
+      }
+
+      // Seek backward -10s (D-Pad Left, MediaRewind, J)
+      if (
+        key === 'ArrowLeft' ||
+        key === 'MediaRewind' ||
+        key === 'Rewind' ||
+        code === 'MediaRewind' ||
+        key === 'j' ||
+        key === 'J'
+      ) {
+        if (activeEl?.closest('.art-setting-panel')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        performRelativeSeek(-10);
+        return;
+      }
+
+      // Volume up +10% (D-Pad Up when inside player/fullscreen)
+      if (key === 'ArrowUp') {
+        if (activeEl?.closest('.art-setting-panel')) return;
+        if (!outerRef.current?.contains(activeEl) && !art.fullscreen && !art.fullscreenWeb) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (art.muted) art.muted = false;
+        const nextVol = Math.min(1, Math.round((art.volume + 0.1) * 10) / 10);
+        art.volume = nextVol;
+        showStatusHud('volume', `${Math.round(nextVol * 100)}%`, nextVol);
+        return;
+      }
+
+      // Volume down -10% (D-Pad Down when inside player/fullscreen)
+      if (key === 'ArrowDown') {
+        if (activeEl?.closest('.art-setting-panel')) return;
+        if (!outerRef.current?.contains(activeEl) && !art.fullscreen && !art.fullscreenWeb) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const nextVol = Math.max(0, Math.round((art.volume - 0.1) * 10) / 10);
+        art.volume = nextVol;
+        showStatusHud(nextVol === 0 ? 'mute' : 'volume', `${Math.round(nextVol * 100)}%`, nextVol);
+        return;
+      }
+
+      // Dedicated TV remote Play / Pause / PlayPause keys
+      if (key === 'MediaPlay' || code === 'MediaPlay') {
+        e.preventDefault();
+        art.play().catch(() => {});
+        showStatusHud('play', 'تشغيل');
+        return;
+      }
+      if (key === 'MediaPause' || code === 'MediaPause') {
+        e.preventDefault();
+        art.pause();
+        showStatusHud('pause', 'إيقاف مؤقت');
+        return;
+      }
+      if (key === 'MediaPlayPause' || code === 'MediaPlayPause' || key === 'k' || key === 'K') {
+        e.preventDefault();
+        if (art.playing) {
+          art.pause();
+          showStatusHud('pause', 'إيقاف مؤقت');
+        } else {
+          art.play().catch(() => {});
+          showStatusHud('play', 'تشغيل');
+        }
+        return;
+      }
+
+      // Space or OK/Enter toggles play/pause when not focused on a control bar button
+      if (
+        key === ' ' ||
+        code === 'Space' ||
+        key === 'Enter' ||
+        key === 'Select' ||
+        key === 'Accept'
+      ) {
+        if (isInteractiveElement(e.target) && e.target !== outerRef.current) return;
+        if (key === 'Enter' && !outerRef.current?.contains(activeEl) && !art.fullscreen && !art.fullscreenWeb) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (art.playing) {
+          art.pause();
+          showStatusHud('pause', 'إيقاف مؤقت');
+        } else {
+          art.play().catch(() => {});
+          showStatusHud('play', 'تشغيل');
+        }
+        return;
+      }
+
+      // Fullscreen shortcut (F)
+      if (key === 'f' || key === 'F') {
+        e.preventDefault();
+        art.fullscreen = !art.fullscreen;
+        return;
+      }
+
+      // Mute shortcut (M)
+      if (key === 'm' || key === 'M') {
+        e.preventDefault();
+        art.muted = !art.muted;
+        showStatusHud(art.muted ? 'mute' : 'volume', art.muted ? 'كتم الصوت' : `${Math.round(art.volume * 100)}%`, art.muted ? 0 : art.volume);
+        return;
+      }
+
+      // Next episode shortcut (MediaTrackNext / N)
+      if (
+        (key === 'MediaTrackNext' || code === 'MediaTrackNext' || key === 'n' || key === 'N') &&
+        hasNextRef.current &&
+        onNextEpisodeRef.current
+      ) {
+        e.preventDefault();
+        showStatusHud('next', 'الحلقة التالية');
+        onNextEpisodeRef.current();
       }
     };
+
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [isEmbedFullscreen]);
+  }, [isEmbedFullscreen, showingIframe, isLoading, streamError, performRelativeSeek, showStatusHud]);
+
+  // Double-tap (mobile/tablet) & double-click (desktop) left=-10s / right=+10s
+  useEffect(() => {
+    const art = artRef.current;
+    const playerEl = art?.template?.$player;
+    if (!art || !playerEl || showingIframe || isLoading || streamError) return;
+
+    const shouldIgnoreTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return true;
+      return Boolean(
+        target.closest(
+          '.art-bottom, .art-setting-panel, .art-contextmenu, .art-controls, .art-lock, .art-loading, button, a, input, select, [role="button"]',
+        ),
+      );
+    };
+
+    const resolveSide = (clientX: number): 'left' | 'right' | 'center' => {
+      const rect = playerEl.getBoundingClientRect();
+      if (rect.width <= 0) return 'center';
+      const rel = (clientX - rect.left) / rect.width;
+      if (rel < 0.44) return 'left';
+      if (rel > 0.56) return 'right';
+      return 'center';
+    };
+
+    const onDoubleClick = (e: MouseEvent) => {
+      if (shouldIgnoreTarget(e.target)) return;
+      const side = resolveSide(e.clientX);
+      if (side === 'center') return;
+      e.preventDefault();
+      e.stopPropagation();
+      performRelativeSeek(side === 'left' ? -10 : 10);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || shouldIgnoreTarget(e.target)) {
+        touchStartRef.current = null;
+        return;
+      }
+      const t = e.touches[0];
+      touchStartRef.current = {x: t.clientX, y: t.clientY, time: Date.now()};
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start || e.changedTouches.length !== 1 || shouldIgnoreTarget(e.target)) return;
+      const t = e.changedTouches[0];
+      // Ignore swipes / long presses
+      if (
+        Math.abs(t.clientX - start.x) > 18 ||
+        Math.abs(t.clientY - start.y) > 18 ||
+        Date.now() - start.time > 280
+      ) {
+        return;
+      }
+
+      const side = resolveSide(t.clientX);
+      if (side === 'center') {
+        lastTouchTapRef.current = null;
+        return;
+      }
+
+      const now = Date.now();
+      const prev = lastTouchTapRef.current;
+      if (
+        prev &&
+        prev.side === side &&
+        now - prev.time < 320 &&
+        Math.abs(t.clientX - prev.x) < 65 &&
+        Math.abs(t.clientY - prev.y) < 65
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        performRelativeSeek(side === 'left' ? -10 : 10);
+        // Keep last tap alive slightly so rapid 3rd/4th taps continue accumulating cleanly
+        lastTouchTapRef.current = {time: now, x: t.clientX, y: t.clientY, side};
+      } else {
+        lastTouchTapRef.current = {time: now, x: t.clientX, y: t.clientY, side};
+      }
+    };
+
+    playerEl.addEventListener('dblclick', onDoubleClick, true);
+    playerEl.addEventListener('touchstart', onTouchStart, {passive: true});
+    playerEl.addEventListener('touchend', onTouchEnd, {passive: false});
+    return () => {
+      playerEl.removeEventListener('dblclick', onDoubleClick, true);
+      playerEl.removeEventListener('touchstart', onTouchStart);
+      playerEl.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [activeStream, forceProxy, showingIframe, isLoading, streamError, performRelativeSeek]);
 
   const watermarkNode = (
     <div
@@ -889,6 +1256,55 @@ export function CinemaPlayer({
         insideVideoFrame={Boolean(videoFrameRect && watermarkTarget && !showingIframe)}
         frameWidth={videoFrameRect?.width}
       />
+
+      {/* Double-Tap / Remote Seek Ripple HUD (portaled cleanly inside fullscreen/rotation bounds) */}
+      {seekHud && (
+        <div
+          key={seekHud.seq}
+          dir="ltr"
+          className={`pointer-events-none absolute top-0 bottom-0 w-[40%] max-w-[340px] flex items-center justify-center z-40 animate-view-enter ${
+            seekHud.direction === 'backward'
+              ? 'left-0 rounded-r-full bg-gradient-to-r from-red-600/32 via-black/22 to-transparent'
+              : 'right-0 rounded-l-full bg-gradient-to-l from-red-600/32 via-black/22 to-transparent'
+          }`}
+        >
+          <div className="flex flex-col items-center gap-1.5 px-4 py-3 rounded-2xl bg-black/72 backdrop-blur-md border border-red-500/35 text-white shadow-[0_12px_36px_rgba(229,9,20,0.4)]">
+            {seekHud.direction === 'backward' ? (
+              <Rewind className="w-7 h-7 sm:w-8 sm:h-8 text-[#FF2A38] fill-[#FF2A38]/30" />
+            ) : (
+              <FastForward className="w-7 h-7 sm:w-8 sm:h-8 text-[#FF2A38] fill-[#FF2A38]/30" />
+            )}
+            <span className="text-xs sm:text-sm font-extrabold font-mono-nums tracking-wide">
+              {seekHud.direction === 'backward' ? `-${seekHud.seconds}s` : `+${seekHud.seconds}s`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Remote Control Volume / Play / Pause Status HUD */}
+      {statusHud && (
+        <div
+          key={statusHud.seq}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center z-40"
+        >
+          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-black/78 backdrop-blur-md border border-white/15 text-white shadow-2xl animate-view-enter">
+            {statusHud.kind === 'play' && <Play className="w-5 h-5 text-[#FF2A38] fill-[#FF2A38]" />}
+            {statusHud.kind === 'pause' && <Pause className="w-5 h-5 text-[#FF2A38] fill-[#FF2A38]" />}
+            {statusHud.kind === 'mute' && <VolumeX className="w-5 h-5 text-zinc-300" />}
+            {statusHud.kind === 'volume' && <Volume2 className="w-5 h-5 text-[#FF2A38]" />}
+            {statusHud.kind === 'next' && <SkipForward className="w-5 h-5 text-[#FF2A38]" />}
+            <span className="text-xs sm:text-sm font-bold font-mono-nums">{statusHud.label}</span>
+            {typeof statusHud.value === 'number' && (statusHud.kind === 'volume' || statusHud.kind === 'mute') && (
+              <div className="w-20 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-l from-[#FF2A38] to-[#9E000A] transition-all duration-150"
+                  style={{width: `${Math.round(statusHud.value * 100)}%`}}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -922,10 +1338,12 @@ export function CinemaPlayer({
   return (
     <div
       ref={outerRef}
+      tabIndex={0}
+      aria-label={`مشغل الفيديو: ${title}`}
       className={
         isEmbedFullscreen
-          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] bg-black overflow-hidden select-none'
-          : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] select-none'
+          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] bg-black overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
+          : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
       }
     >
       {/* Artplayer v5.4.0 Mount (LTR so timeline, volume & controls always align cleanly) */}
@@ -992,7 +1410,7 @@ export function CinemaPlayer({
                 setRefreshNonce((n) => n + 1);
                 onRefreshServers?.();
               }}
-              className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white font-bold text-xs sm:text-sm hover:brightness-110 transition-all cursor-pointer"
+              className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-xs sm:text-sm hover:brightness-110 transition-all cursor-pointer shadow-lg"
             >
               <RefreshCw className="w-4 h-4" />
               <span>تحديث البث</span>
@@ -1004,9 +1422,9 @@ export function CinemaPlayer({
       {/* Automatic Next-Episode Countdown Overlay */}
       {autoNextCountdown !== null && hasNextEpisode && onNextEpisode && (
         <div className="absolute inset-0 z-[55] bg-black/78 backdrop-blur-md flex items-center justify-center p-4 animate-view-enter">
-          <div className="w-full max-w-md rounded-2xl bg-[#10080A]/95 border border-white/15 p-5 sm:p-6 text-center space-y-4 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl bg-[#100608]/95 border border-red-500/25 p-5 sm:p-6 text-center space-y-4 shadow-2xl">
             <div className="space-y-1">
-              <p className="text-xs sm:text-sm font-medium text-amber-300 font-mono-nums">
+              <p className="text-xs sm:text-sm font-medium text-rose-300 font-mono-nums">
                 التشغيل التلقائي خلال {autoNextCountdown} ثوانٍ
               </p>
               <h3 className="text-base sm:text-lg font-bold text-white line-clamp-2">
@@ -1020,7 +1438,7 @@ export function CinemaPlayer({
                   setAutoNextCountdown(null);
                   onNextEpisode();
                 }}
-                className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.97] cursor-pointer"
+                className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.97] cursor-pointer"
               >
                 <SkipForward className="w-4 h-4" />
                 <span>تشغيل الآن</span>

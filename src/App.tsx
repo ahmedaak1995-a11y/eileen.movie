@@ -28,7 +28,11 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import {DEFAULT_INTRO_VIDEO_URL, EILIN_LOGO_URL} from './lib/branding.ts';
+import {
+  DEFAULT_APP_DOWNLOAD_URL,
+  DEFAULT_INTRO_VIDEO_URL,
+  EILIN_LOGO_URL,
+} from './lib/branding.ts';
 import {
   normalizeSiteSettings,
   readCachedCatalog,
@@ -80,7 +84,6 @@ type ViewState =
 const HISTORY_STORAGE_KEY = 'eilin_watch_history_v1';
 const FAVORITES_STORAGE_KEY = 'eilin_favorites_v1';
 const WATCHED_STORAGE_KEY = 'eilin_watched_episodes_v1';
-const APP_DOWNLOAD_URL = 'https://betadrop.app/i/fbzgTH';
 
 const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'ايلين',
@@ -117,6 +120,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   disabledServers: [],
   serverOrder: [],
   externalAppBanner: 'متصل بمنصة ايلين عبر API v2 الموحد',
+  appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
 };
 
 function isEileenAdminPath(): boolean {
@@ -1704,7 +1708,11 @@ export default function App() {
                 />
                 <div className="relative z-10 flex flex-col sm:flex-row items-center gap-4 sm:gap-5 text-center sm:text-right">
                   <a
-                    href={APP_DOWNLOAD_URL}
+                    href={
+                      /^https?:\/\//i.test((siteSettings.appDownloadUrl || '').trim())
+                        ? (siteSettings.appDownloadUrl || '').trim()
+                        : DEFAULT_APP_DOWNLOAD_URL
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="تحميل تطبيق ايلين"
@@ -1732,7 +1740,11 @@ export default function App() {
                 </div>
                 <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5 shrink-0">
                   <a
-                    href={APP_DOWNLOAD_URL}
+                    href={
+                      /^https?:\/\//i.test((siteSettings.appDownloadUrl || '').trim())
+                        ? (siteSettings.appDownloadUrl || '').trim()
+                        : DEFAULT_APP_DOWNLOAD_URL
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 min-h-[44px] px-6 py-2.5 rounded-full bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm shadow-[0_10px_28px_-6px_rgba(229,9,20,0.75)]"
@@ -1945,7 +1957,11 @@ export default function App() {
               {/* Clickable Official Site Icon linking directly to BetaDrop download page */}
               <div className="relative z-10 flex flex-col items-center gap-4">
                 <a
-                  href={APP_DOWNLOAD_URL}
+                  href={
+                    /^https?:\/\//i.test((siteSettings.appDownloadUrl || '').trim())
+                      ? (siteSettings.appDownloadUrl || '').trim()
+                      : DEFAULT_APP_DOWNLOAD_URL
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="اضغط على أيقونة ايلين لفتح صفحة تحميل التطبيق"
@@ -1975,7 +1991,11 @@ export default function App() {
                 </div>
 
                 <a
-                  href={APP_DOWNLOAD_URL}
+                  href={
+                    /^https?:\/\//i.test((siteSettings.appDownloadUrl || '').trim())
+                      ? (siteSettings.appDownloadUrl || '').trim()
+                      : DEFAULT_APP_DOWNLOAD_URL
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="tv-focusable btn-crimson-primary inline-flex items-center gap-2.5 min-h-[48px] px-8 py-3 rounded-full bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-extrabold text-sm sm:text-base shadow-[0_14px_36px_-8px_rgba(229,9,20,0.8)]"

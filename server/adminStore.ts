@@ -39,6 +39,7 @@ export const LEGACY_LOGO_URL =
 export const DEFAULT_LOGO_URL =
   '/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg';
 export const DEFAULT_INTRO_VIDEO_URL = '/assets/eilin-intro-drama.mp4';
+export const DEFAULT_APP_DOWNLOAD_URL = 'https://betadrop.app/i/fbzgTH';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'ايلين',
@@ -75,6 +76,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   disabledServers: [],
   serverOrder: DEFAULT_SERVER_ORDER,
   externalAppBanner: 'متصل بمنصة ايلين عبر السيرفر الصامت v2',
+  appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
 };
 
 export const DEFAULT_ANDROID_BRIDGE: AndroidBridgeSettings = {
@@ -403,6 +405,10 @@ function readSnapshotFromDisk(): StoredSnapshot {
             : parsed.settings.logoUrl,
         introVideoUrl: parsed.settings?.introVideoUrl || DEFAULT_INTRO_VIDEO_URL,
         introTextEffect: parsed.settings?.introTextEffect || 'word-cascade',
+        appDownloadUrl:
+          parsed.settings?.appDownloadUrl && isSafeHttpUrl(parsed.settings.appDownloadUrl)
+            ? parsed.settings.appDownloadUrl.trim().slice(0, 500)
+            : DEFAULT_APP_DOWNLOAD_URL,
         disabledServers: Array.isArray(parsed.settings?.disabledServers)
           ? parsed.settings.disabledServers.map((s) => String(s).toLowerCase()).slice(0, 30)
           : [],
@@ -841,6 +847,15 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
         ? partial.serverOrder.map((s) => clampString(s, 40).toLowerCase()).filter(Boolean)
         : current.serverOrder,
     externalAppBanner: clampString(partial.externalAppBanner, 180, current.externalAppBanner),
+    appDownloadUrl: (() => {
+      if (typeof partial.appDownloadUrl !== 'string') {
+        return current.appDownloadUrl || DEFAULT_APP_DOWNLOAD_URL;
+      }
+      const raw = partial.appDownloadUrl.trim();
+      if (!raw) return DEFAULT_APP_DOWNLOAD_URL;
+      if (isSafeHttpUrl(raw)) return raw.slice(0, 500);
+      return current.appDownloadUrl || DEFAULT_APP_DOWNLOAD_URL;
+    })(),
   };
 
   persistSnapshot(
