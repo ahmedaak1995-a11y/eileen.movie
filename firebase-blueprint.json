@@ -220,7 +220,7 @@
     },
     "AdminRecord": {
       "title": "AdminRecord",
-      "description": "Trusted admin marker document granting curated spotlight management access.",
+      "description": "Trusted admin marker document granting administrative management access.",
       "type": "object",
       "properties": {
         "uid": {
@@ -287,79 +287,208 @@
     },
     "SiteConfig": {
       "title": "SiteConfig",
-      "description": "Publicly readable, admin-managed site branding, intro, 108 player logo effects, and emerging behind-logo text configuration.",
+      "description": "Publicly readable, admin-managed site branding, intro, player logo effects, server order, and sync interval settings.",
       "type": "object",
       "properties": {
-        "siteName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "logoUrl": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "introEffect": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "playerLogoEffect": {
-          "type": "string",
-          "maxLength": 64
-        },
+        "siteName": {"type": "string", "minLength": 1, "maxLength": 80},
+        "tagline": {"type": "string", "maxLength": 160},
+        "logoUrl": {"type": "string", "maxLength": 500},
+        "introEnabled": {"type": "boolean"},
+        "introDurationMs": {"type": "number"},
+        "introSubtitle": {"type": "string", "maxLength": 140},
+        "introEffect": {"type": "string", "maxLength": 64},
+        "heroRotateMs": {"type": "number"},
+        "autoPlayNextEpisode": {"type": "boolean"},
+        "showPlayerWatermark": {"type": "boolean"},
         "watermarkPosition": {
           "type": "string",
           "enum": ["top-right", "top-left", "bottom-right", "bottom-left"]
         },
-        "updatedAt": {
+        "playerLogoEffect": {"type": "string", "maxLength": 64},
+        "playerLogoSpeed": {"type": "number"},
+        "playerLogoSize": {"type": "string", "enum": ["sm", "md", "lg", "xl"]},
+        "playerLogoOpacity": {"type": "number"},
+        "playerLogoFrame": {
           "type": "string",
-          "format": "date-time"
-        }
+          "enum": ["none", "rounded", "circle", "glass", "crimson"]
+        },
+        "syncIntervalMinutes": {"type": "number"},
+        "externalAppBanner": {"type": "string", "maxLength": 180},
+        "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["siteName", "updatedAt"]
+    },
+    "AndroidBridgeConfig": {
+      "title": "AndroidBridgeConfig",
+      "description": "Non-secret Android Silent Bridge sync settings persisted in Firestore (API keys are never stored here).",
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "packageName": {"type": "string", "minLength": 1, "maxLength": 120},
+        "minVersionCode": {"type": "number"},
+        "silentSyncIntervalMinutes": {"type": "number"},
+        "otaBanner": {"type": "string", "maxLength": 180},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["enabled", "packageName", "minVersionCode", "silentSyncIntervalMinutes", "updatedAt"]
+    },
+    "CustomMediaRecord": {
+      "title": "CustomMediaRecord",
+      "description": "Admin-managed exclusive movie, series, or episode persisted in Firestore and mirrored to API v3 and Android.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {"type": "string", "minLength": 1, "maxLength": 260},
+        "type": {"type": "string", "enum": ["episode", "series", "movie"]},
+        "poster": {"type": "string", "maxLength": 600},
+        "widePoster": {"type": "string", "maxLength": 600},
+        "story": {"type": "string", "maxLength": 2000},
+        "badge": {"type": "string", "maxLength": 64},
+        "featured": {"type": "boolean"},
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["id", "title", "type", "poster", "story", "featured", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ExternalSourceRecord": {
+      "title": "ExternalSourceRecord",
+      "description": "Admin-configured external content source and its auto-sync settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {"type": "string", "minLength": 1, "maxLength": 100},
+        "baseUrl": {"type": "string", "minLength": 10, "maxLength": 500},
+        "enabled": {"type": "boolean"},
+        "autoSync": {"type": "boolean"},
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["id", "name", "baseUrl", "enabled", "autoSync", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HiddenItemRecord": {
+      "title": "HiddenItemRecord",
+      "description": "URL hidden from public listings by an administrator.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "url": {"type": "string", "minLength": 10, "maxLength": 600},
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {"type": "string", "format": "date-time"},
+        "updatedAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["id", "url", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AutomationLogRecord": {
+      "title": "AutomationLogRecord",
+      "description": "Persistent audit entry for automatic content fetch, external source sync, DB sync, and live push runs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobId": {
+          "type": "string",
+          "enum": ["upstream_sync", "external_sources", "android_bridge", "api_v3_gateway", "firestore_sync"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "warn", "error"]
+        },
+        "summary": {"type": "string", "minLength": 1, "maxLength": 300},
+        "durationMs": {"type": "number"},
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {"type": "string", "format": "date-time"}
+      },
+      "required": ["id", "jobId", "status", "summary", "durationMs", "createdBy", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/UserProfile"
-      },
+      "schema": {"$ref": "#/entities/UserProfile"},
       "description": "Viewer profile document strictly isolated to its authenticated owner."
     },
     "/users/{userId}/favorites/{itemId}": {
-      "schema": {
-        "$ref": "#/entities/FavoriteItem"
-      },
+      "schema": {"$ref": "#/entities/FavoriteItem"},
       "description": "Cross-device cloud favorites saved by the authenticated user."
     },
     "/users/{userId}/history/{itemId}": {
-      "schema": {
-        "$ref": "#/entities/WatchHistoryEntry"
-      },
+      "schema": {"$ref": "#/entities/WatchHistoryEntry"},
       "description": "Cross-device watch history and playback resume positions."
     },
     "/users/{userId}/watched/{itemId}": {
-      "schema": {
-        "$ref": "#/entities/WatchedEpisode"
-      },
+      "schema": {"$ref": "#/entities/WatchedEpisode"},
       "description": "Episodes marked as watched by the authenticated user."
     },
     "/curated/{pickId}": {
-      "schema": {
-        "$ref": "#/entities/CuratedPick"
-      },
+      "schema": {"$ref": "#/entities/CuratedPick"},
       "description": "Shared curated spotlight items managed by verified admins."
     },
     "/config/site": {
-      "schema": {
-        "$ref": "#/entities/SiteConfig"
-      },
+      "schema": {"$ref": "#/entities/SiteConfig"},
       "description": "Public platform appearance, intro, and video player watermark configuration written only by admins."
     },
+    "/config/android": {
+      "schema": {"$ref": "#/entities/AndroidBridgeConfig"},
+      "description": "Admin-only non-secret Android silent sync configuration."
+    },
+    "/customMedia/{mediaId}": {
+      "schema": {"$ref": "#/entities/CustomMediaRecord"},
+      "description": "Exclusive admin-added movies, series, and episodes persisted in Firestore."
+    },
+    "/externalSources/{sourceId}": {
+      "schema": {"$ref": "#/entities/ExternalSourceRecord"},
+      "description": "Admin-only external content sources and auto-sync schedules."
+    },
+    "/hiddenItems/{itemId}": {
+      "schema": {"$ref": "#/entities/HiddenItemRecord"},
+      "description": "Admin-managed hidden content URLs filtered from catalog."
+    },
+    "/automationLogs/{logId}": {
+      "schema": {"$ref": "#/entities/AutomationLogRecord"},
+      "description": "Admin-only persistent log of automatic sync scripts and server push operations."
+    },
     "/admins/{userId}": {
-      "schema": {
-        "$ref": "#/entities/AdminRecord"
-      },
+      "schema": {"$ref": "#/entities/AdminRecord"},
       "description": "Admin role membership lookup collection (server-console managed)."
     }
   }

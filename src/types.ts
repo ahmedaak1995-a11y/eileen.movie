@@ -235,3 +235,35 @@ export interface AdminSnapshot {
   androidBridge: AndroidBridgeSettings;
   updatedAt: number;
 }
+
+export type AutomationJobId =
+  | 'upstream_sync'
+  | 'external_sources'
+  | 'android_bridge'
+  | 'api_v3_gateway'
+  | 'firestore_sync';
+
+export interface AutomationJobStatus {
+  id: AutomationJobId;
+  name: string;
+  description: string;
+  enabled: boolean;
+  intervalSeconds: number;
+  running: boolean;
+  lastStatus: 'idle' | 'ok' | 'warn' | 'error';
+  lastRunAt: number | null;
+  nextRunAt: number | null;
+  durationMs: number;
+  runCount: number;
+  lastSummary: string;
+}
+
+export interface AutomationLogEntry {
+  id: string;
+  jobId: AutomationJobId;
+  status: 'ok' | 'warn' | 'error';
+  summary: string;
+  durationMs: number;
+  timestamp: number;
+}
+

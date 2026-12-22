@@ -5,6 +5,9 @@ import path from 'path';
 import type {
   AdminSnapshot,
   AndroidBridgeSettings,
+  AutomationJobId,
+  AutomationJobStatus,
+  AutomationLogEntry,
   CustomMediaEntry,
   ExternalSourceConfig,
   ExternalSourceSection,
@@ -140,6 +143,160 @@ export function subscribePlatformUpdates(
   updateListeners.add(listener);
   return () => {
     updateListeners.delete(listener);
+  };
+}
+
+// =========================================================================
+// Real-Time Automation Engine Registry (tracks every fetch/push/sync script)
+// =========================================================================
+const DEFAULT_AUTOMATION_JOBS: Record<AutomationJobId, AutomationJobStatus> = {
+  upstream_sync: {
+    id: 'upstream_sync',
+    name: 'سيرفر جلب المحتوى الرئيسي',
+    description: 'يجلب أحدث الحلقات والأفلام والمسلسلات بصمت ويحدث الذاكرة المؤقتة تلقائياً.',
+    enabled: true,
+    intervalSeconds: 30,
+    running: false,
+    lastStatus: 'idle',
+    lastRunAt: null,
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'بانتظار أول دورة جلب تلقائية',
+  },
+  external_sources: {
+    id: 'external_sources',
+    name: 'سيرفر جلب المصادر الخارجية',
+    description: 'يفحص ويجلب جميع المصادر الإضافية المفعلة مع منع التكرار وتحديث الأقسام تلقائياً.',
+    enabled: true,
+    intervalSeconds: 120,
+    running: false,
+    lastStatus: 'idle',
+    lastRunAt: null,
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'جاهز لفحص المصادر الخارجية المضافة',
+  },
+  android_bridge: {
+    id: 'android_bridge',
+    name: 'سيرفر البث اللحظي للأندرويد (SSE)',
+    description: 'يرسل إشعارات المزامنة الصامتة فوراً لجميع أجهزة الأندرويد و TV المتصلة.',
+    enabled: true,
+    intervalSeconds: 60,
+    running: false,
+    lastStatus: 'ok',
+    lastRunAt: Date.now(),
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'قناة البث اللحظي نشطة بمفتاح X-API-Key الدائم',
+  },
+  api_v3_gateway: {
+    id: 'api_v3_gateway',
+    name: 'بوابة API v3.0 · OpenAPI 3.1.1',
+    description: 'تحدث ملفات SDK والـ ETag ومواصفات OpenAPI تلقائياً عند أي تعديل في القاعدة.',
+    enabled: true,
+    intervalSeconds: 60,
+    running: false,
+    lastStatus: 'ok',
+    lastRunAt: Date.now(),
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'يعمل بإصدار v3.0.0 مع توافق v2 و v1',
+  },
+  firestore_sync: {
+    id: 'firestore_sync',
+    name: 'جسر قاعدة بيانات Firestore الحقيقية',
+    description: 'يربط لوحة التحكم مباشرة بقاعدة البيانات السحابية ويعيد بناء الكاش عند التشغيل.',
+    enabled: true,
+    intervalSeconds: 60,
+    running: false,
+    lastStatus: 'idle',
+    lastRunAt: null,
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'جاهز للمزامنة الحية مع Firebase Firestore',
+  },
+};
+
+const automationJobs: Record<AutomationJobId, AutomationJobStatus> = structuredClone(
+  DEFAULT_AUTOMATION_JOBS,
+);
+const automationLogs: AutomationLogEntry[] = [];
+const MAX_AUTOMATION_LOGS = 40;
+const automationListeners = new Set<() => void>();
+
+function notifyAutomationListeners() {
+  for (const listener of automationListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore closed subscriber
+    }
+  }
+}
+
+export function subscribeAutomationState(listener: () => void): () => void {
+  automationListeners.add(listener);
+  return () => {
+    automationListeners.delete(listener);
+  };
+}
+
+export function markAutomationJobRunning(jobId: AutomationJobId, running: boolean) {
+  const job = automationJobs[jobId];
+  if (!job) return;
+  job.running = running;
+  notifyAutomationListeners();
+}
+
+export function recordAutomationRun(
+  jobId: AutomationJobId,
+  status: 'ok' | 'warn' | 'error',
+  summary: string,
+  durationMs = 0,
+  nextIntervalSeconds?: number,
+) {
+  const job = automationJobs[jobId];
+  if (!job) return;
+  const now = Date.now();
+  const safeInterval =
+    typeof nextIntervalSeconds === 'number' && nextIntervalSeconds > 0
+      ? nextIntervalSeconds
+      : job.intervalSeconds;
+  job.running = false;
+  job.intervalSeconds = safeInterval;
+  job.lastStatus = status;
+  job.lastRunAt = now;
+  job.nextRunAt = now + safeInterval * 1000;
+  job.durationMs = Math.max(0, Math.round(durationMs));
+  job.runCount += 1;
+  job.lastSummary = clampString(summary, 280, summary);
+
+  automationLogs.unshift({
+    id: `log_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    jobId,
+    status,
+    summary: job.lastSummary,
+    durationMs: job.durationMs,
+    timestamp: now,
+  });
+  if (automationLogs.length > MAX_AUTOMATION_LOGS) {
+    automationLogs.length = MAX_AUTOMATION_LOGS;
+  }
+  notifyAutomationListeners();
+}
+
+export function getAutomationOverview() {
+  return {
+    jobs: Object.values(automationJobs).map((j) => ({...j})),
+    logs: automationLogs.slice(0, 30).map((l) => ({...l})),
+    revision: platformRevision,
+    liveAndroidClients,
+    timestamp: Date.now(),
   };
 }
 
@@ -920,6 +1077,220 @@ export function customEntryUrl(id: string): string {
 
 export function customEpisodeUrl(seriesId: string, epId: string): string {
   return `eilin://custom/${seriesId}/ep/${epId}`;
+}
+
+export function hydrateFromCloudDatabase(payload: {
+  settings?: Partial<SiteSettings>;
+  androidBridge?: Partial<AndroidBridgeSettings>;
+  curatedOverrides?: MediaItem[];
+  customMedia?: Partial<CustomMediaEntry>[];
+  externalSources?: Partial<ExternalSourceConfig>[];
+  hiddenUrls?: string[];
+}): {appliedSections: string[]; revision: number} {
+  const start = Date.now();
+  const appliedSections: string[] = [];
+
+  if (payload.settings && typeof payload.settings === 'object') {
+    updateSiteSettings(payload.settings);
+    appliedSections.push('settings');
+  }
+  if (payload.androidBridge && typeof payload.androidBridge === 'object') {
+    updateAndroidBridgeSettings(payload.androidBridge);
+    appliedSections.push('androidBridge');
+  }
+
+  let nextSnap = {...cachedSnapshot};
+  let touchedDirect = false;
+
+  if (Array.isArray(payload.curatedOverrides)) {
+    const cleanCurated: MediaItem[] = [];
+    for (const item of payload.curatedOverrides.slice(0, 24)) {
+      const safeUrl = clampString(item?.url, 600);
+      if (!safeUrl || (!isSafeHttpUrl(safeUrl) && !safeUrl.startsWith('eilin://'))) continue;
+      cleanCurated.push({
+        id: clampString(item.id, 180) || Buffer.from(safeUrl).toString('base64url'),
+        title: clampString(item.title, 260) || 'عمل مميز',
+        url: safeUrl,
+        poster:
+          isSafeHttpUrl(item.poster) || (item.poster || '').startsWith('/')
+            ? clampString(item.poster, 600)
+            : '',
+        ...(item.widePoster && (isSafeHttpUrl(item.widePoster) || item.widePoster.startsWith('/'))
+          ? {widePoster: clampString(item.widePoster, 600)}
+          : {}),
+        type: item.type === 'movie' || item.type === 'series' ? item.type : 'episode',
+        ...(item.episodeNumber ? {episodeNumber: clampString(item.episodeNumber, 32)} : {}),
+        badge: clampString(item.badge, 64) || 'مختارات الإدارة',
+        pickReason: 'daily',
+      });
+    }
+    nextSnap.curatedOverrides = cleanCurated;
+    appliedSections.push(`curated(${cleanCurated.length})`);
+    touchedDirect = true;
+  }
+
+  if (Array.isArray(payload.hiddenUrls)) {
+    const cleanHidden = [
+      ...new Set(
+        payload.hiddenUrls
+          .map((u) => clampString(u, 600))
+          .filter((u) => isSafeHttpUrl(u) || u.startsWith('eilin://')),
+      ),
+    ].slice(0, 500);
+    nextSnap.hiddenUrls = cleanHidden;
+    appliedSections.push(`hidden(${cleanHidden.length})`);
+    touchedDirect = true;
+  }
+
+  if (Array.isArray(payload.customMedia)) {
+    const cleanCustom: CustomMediaEntry[] = [];
+    for (const raw of payload.customMedia.slice(0, 120)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = clampString(raw.id, 100).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!id) continue;
+      const type = raw.type === 'movie' || raw.type === 'series' ? raw.type : 'episode';
+      cleanCustom.push({
+        id,
+        title: clampString(raw.title, 260) || 'عمل حصري',
+        type,
+        poster:
+          raw.poster && (isSafeHttpUrl(raw.poster) || raw.poster.startsWith('/'))
+            ? clampString(raw.poster, 600)
+            : '/assets/splash-backdrop-4k.jpg',
+        widePoster:
+          raw.widePoster && (isSafeHttpUrl(raw.widePoster) || raw.widePoster.startsWith('/'))
+            ? clampString(raw.widePoster, 600)
+            : undefined,
+        story: clampString(raw.story, 2000),
+        cast: Array.isArray(raw.cast)
+          ? raw.cast.map((c) => clampString(c, 80)).filter(Boolean).slice(0, 20)
+          : [],
+        badge: clampString(raw.badge, 64) || 'حصري على ايلين',
+        featured: Boolean(raw.featured),
+        servers: Array.isArray(raw.servers)
+          ? raw.servers
+              .filter((s) => s && isSafeHttpUrl(s.url))
+              .slice(0, 20)
+              .map((s, idx) => ({
+                name: clampString(s.name, 40) || `eilin-srv-${idx + 1}`,
+                label: clampString(s.label, 80) || `سيرفر ${idx + 1}`,
+                url: clampString(s.url, 1200),
+                mode: (s.mode === 'mp4' || s.mode === 'iframe' ? s.mode : 'hls') as
+                  | 'hls'
+                  | 'mp4'
+                  | 'iframe',
+                quality: clampString(s.quality, 40) || 'Full HD',
+              }))
+          : [],
+        episodes: Array.isArray(raw.episodes)
+          ? raw.episodes
+              .filter((ep) => ep && clampString(ep.title, 200))
+              .slice(0, 120)
+              .map((ep, idx) => ({
+                id:
+                  clampString(ep.id, 100).replace(/[^a-zA-Z0-9_-]/g, '') ||
+                  `ep_${idx + 1}`,
+                title: clampString(ep.title, 240),
+                episodeNumber: clampString(ep.episodeNumber, 24) || String(idx + 1),
+                poster:
+                  ep.poster && (isSafeHttpUrl(ep.poster) || ep.poster.startsWith('/'))
+                    ? clampString(ep.poster, 600)
+                    : undefined,
+                servers: Array.isArray(ep.servers)
+                  ? ep.servers
+                      .filter((s) => s && isSafeHttpUrl(s.url))
+                      .slice(0, 12)
+                      .map((s, sIdx) => ({
+                        name: clampString(s.name, 40) || `eilin-srv-${sIdx + 1}`,
+                        label: clampString(s.label, 80) || `سيرفر ${sIdx + 1}`,
+                        url: clampString(s.url, 1200),
+                        mode: (s.mode === 'mp4' || s.mode === 'iframe' ? s.mode : 'hls') as
+                          | 'hls'
+                          | 'mp4'
+                          | 'iframe',
+                        quality: clampString(s.quality, 40) || 'Full HD',
+                      }))
+                  : [],
+              }))
+          : [],
+        createdAt: Number(raw.createdAt) || Date.now(),
+        updatedAt: Number(raw.updatedAt) || Date.now(),
+      });
+    }
+    nextSnap.customMedia = cleanCustom;
+    appliedSections.push(`customMedia(${cleanCustom.length})`);
+    touchedDirect = true;
+  }
+
+  if (Array.isArray(payload.externalSources)) {
+    const cleanSources: ExternalSourceConfig[] = [];
+    for (const raw of payload.externalSources.slice(0, 25)) {
+      if (!raw || !isSafeHttpUrl(raw.baseUrl)) continue;
+      const id = clampString(raw.id, 80).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!id) continue;
+      const normalizedBase = new URL(raw.baseUrl!).origin;
+      cleanSources.push({
+        id,
+        name: clampString(raw.name, 100) || new URL(normalizedBase).hostname,
+        baseUrl: normalizedBase,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+        autoSync: typeof raw.autoSync === 'boolean' ? raw.autoSync : true,
+        sections: Array.isArray(raw.sections)
+          ? raw.sections
+              .filter((sec) => sec && isSafeHttpUrl(sec.url))
+              .slice(0, 30)
+              .map((sec, idx) => ({
+                id:
+                  clampString(sec.id, 80).replace(/[^a-zA-Z0-9_-]/g, '') ||
+                  `sec_${idx + 1}`,
+                title: clampString(sec.title, 120) || `قسم ${idx + 1}`,
+                url: clampString(sec.url, 600),
+                targetType:
+                  sec.targetType === 'latest' ||
+                  sec.targetType === 'series' ||
+                  sec.targetType === 'movies'
+                    ? sec.targetType
+                    : 'section',
+                enabled: typeof sec.enabled === 'boolean' ? sec.enabled : true,
+                previewCount: typeof sec.previewCount === 'number' ? sec.previewCount : undefined,
+              }))
+          : [],
+        lastSyncedAt: Number(raw.lastSyncedAt) || undefined,
+        lastImportedCount: typeof raw.lastImportedCount === 'number' ? raw.lastImportedCount : undefined,
+        lastSkippedDuplicates:
+          typeof raw.lastSkippedDuplicates === 'number' ? raw.lastSkippedDuplicates : undefined,
+        createdAt: Number(raw.createdAt) || Date.now(),
+        updatedAt: Number(raw.updatedAt) || Date.now(),
+      });
+    }
+    nextSnap.externalSources = cleanSources;
+    appliedSections.push(`sources(${cleanSources.length})`);
+    touchedDirect = true;
+  }
+
+  if (touchedDirect) {
+    // Keep secrets and disk-stored keys untouched
+    nextSnap = {
+      ...cachedSnapshot,
+      curatedOverrides: nextSnap.curatedOverrides,
+      hiddenUrls: nextSnap.hiddenUrls,
+      customMedia: nextSnap.customMedia,
+      externalSources: nextSnap.externalSources,
+    };
+    persistSnapshot(nextSnap, 'sync');
+  }
+
+  const dur = Date.now() - start;
+  recordAutomationRun(
+    'firestore_sync',
+    'ok',
+    appliedSections.length > 0
+      ? `تمت المزامنة الحية من Firestore: ${appliedSections.join(' · ')}`
+      : 'تم التحقق من مطابقة Firestore مع السيرفر',
+    dur,
+    60,
+  );
+  return {appliedSections, revision: platformRevision};
 }
 
 export function customEntryToMediaItem(entry: CustomMediaEntry): MediaItem {

@@ -50,6 +50,7 @@ import {
   saveWatchHistoryInCloud,
   setEpisodeWatchedInCloud,
   subscribeCuratedPicks,
+  subscribeSiteConfig,
   subscribeUserFavorites,
   subscribeUserHistory,
   subscribeUserWatched,
@@ -350,7 +351,25 @@ export default function App() {
         // Keep API catalog spotlight if curated read skips
       },
     );
-    return () => unsubCurated();
+    const unsubConfig = subscribeSiteConfig(
+      (remote) => {
+        setSiteSettings((prev) => ({
+          ...prev,
+          ...remote,
+          siteName:
+            remote.siteName === 'ايلين سينما' || remote.siteName === 'أيلين سينما'
+              ? 'ايلين'
+              : remote.siteName || prev.siteName,
+        }));
+      },
+      () => {
+        // Keep server-fetched config fallback
+      },
+    );
+    return () => {
+      unsubCurated();
+      unsubConfig();
+    };
   }, []);
 
   useEffect(() => {

@@ -41,8 +41,16 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen && (val == '' || val.matches('^https?://.*'));
     }
 
+    function isOptionalAssetOrHttpUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^/.*') || val.matches('^https?://.*'));
+    }
+
     function isRequiredHttpsUrl(val, maxLen) {
       return val is string && val.size() >= 10 && val.size() <= maxLen && val.matches('^https://.*');
+    }
+
+    function isRequiredHttpUrl(val, maxLen) {
+      return val is string && val.size() >= 10 && val.size() <= maxLen && val.matches('^https?://.*');
     }
 
     function isValidUserProfile(data, userId) {
@@ -132,14 +140,143 @@ service cloud.firestore {
         && data.title.size() >= 1
         && data.title.size() <= 300
         && isRequiredHttpsUrl(data.url, 600)
-        && isOptionalHttpUrl(data.poster, 600)
-        && (!('widePoster' in data) || isOptionalHttpUrl(data.widePoster, 600))
+        && isOptionalAssetOrHttpUrl(data.poster, 600)
+        && (!('widePoster' in data) || isOptionalAssetOrHttpUrl(data.widePoster, 600))
         && data.type in ['episode', 'series', 'movie']
         && (!('badge' in data) || (data.badge is string && data.badge.size() <= 64))
         && isValidId(data.createdBy)
         && data.createdBy == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll(['siteName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'siteName', 'tagline', 'logoUrl', 'introEnabled', 'introDurationMs',
+          'introSubtitle', 'introEffect', 'heroRotateMs', 'autoPlayNextEpisode',
+          'showPlayerWatermark', 'watermarkPosition', 'playerLogoEffect',
+          'playerLogoSpeed', 'playerLogoSize', 'playerLogoOpacity',
+          'playerLogoFrame', 'logoText', 'syncIntervalMinutes',
+          'disabledServers', 'serverOrder', 'externalAppBanner', 'updatedAt'
+        ])
+        && data.siteName is string
+        && data.siteName.size() >= 1
+        && data.siteName.size() <= 80
+        && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160))
+        && (!('logoUrl' in data) || isOptionalAssetOrHttpUrl(data.logoUrl, 500))
+        && (!('introEnabled' in data) || data.introEnabled is bool)
+        && (!('introDurationMs' in data) || (data.introDurationMs is number && data.introDurationMs >= 1600 && data.introDurationMs <= 8000))
+        && (!('introSubtitle' in data) || (data.introSubtitle is string && data.introSubtitle.size() <= 140))
+        && (!('introEffect' in data) || (data.introEffect is string && data.introEffect.size() <= 64))
+        && (!('heroRotateMs' in data) || (data.heroRotateMs is number && data.heroRotateMs >= 3000 && data.heroRotateMs <= 20000))
+        && (!('autoPlayNextEpisode' in data) || data.autoPlayNextEpisode is bool)
+        && (!('showPlayerWatermark' in data) || data.showPlayerWatermark is bool)
+        && (!('watermarkPosition' in data) || data.watermarkPosition in ['top-right', 'top-left', 'bottom-right', 'bottom-left'])
+        && (!('playerLogoEffect' in data) || (data.playerLogoEffect is string && data.playerLogoEffect.size() <= 64))
+        && (!('playerLogoSpeed' in data) || (data.playerLogoSpeed is number && data.playerLogoSpeed >= 0.4 && data.playerLogoSpeed <= 2.5))
+        && (!('playerLogoSize' in data) || data.playerLogoSize in ['sm', 'md', 'lg', 'xl'])
+        && (!('playerLogoOpacity' in data) || (data.playerLogoOpacity is number && data.playerLogoOpacity >= 0.25 && data.playerLogoOpacity <= 1))
+        && (!('playerLogoFrame' in data) || data.playerLogoFrame in ['none', 'rounded', 'circle', 'glass', 'crimson'])
+        && (!('logoText' in data) || (data.logoText is map && data.logoText.size() <= 12))
+        && (!('syncIntervalMinutes' in data) || (data.syncIntervalMinutes is number && data.syncIntervalMinutes >= 1 && data.syncIntervalMinutes <= 60))
+        && (!('disabledServers' in data) || (data.disabledServers is list && data.disabledServers.size() <= 30 && (data.disabledServers.size() == 0 || data.disabledServers[0] is string)))
+        && (!('serverOrder' in data) || (data.serverOrder is list && data.serverOrder.size() <= 30 && (data.serverOrder.size() == 0 || data.serverOrder[0] is string)))
+        && (!('externalAppBanner' in data) || (data.externalAppBanner is string && data.externalAppBanner.size() <= 180))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAndroidConfig(data) {
+      return data.keys().hasAll(['enabled', 'packageName', 'minVersionCode', 'silentSyncIntervalMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'packageName', 'minVersionCode', 'silentSyncIntervalMinutes', 'requireToken', 'otaBanner', 'updatedAt'])
+        && data.enabled is bool
+        && data.packageName is string
+        && data.packageName.size() >= 1
+        && data.packageName.size() <= 120
+        && data.minVersionCode is number
+        && data.minVersionCode >= 1
+        && data.minVersionCode <= 999999
+        && data.silentSyncIntervalMinutes is number
+        && data.silentSyncIntervalMinutes >= 1
+        && data.silentSyncIntervalMinutes <= 60
+        && (!('requireToken' in data) || data.requireToken is bool)
+        && (!('otaBanner' in data) || (data.otaBanner is string && data.otaBanner.size() <= 180))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomMedia(data, mediaId) {
+      return data.keys().hasAll(['id', 'title', 'type', 'poster', 'story', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'type', 'poster', 'widePoster', 'story', 'cast', 'badge', 'featured', 'servers', 'episodes', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == mediaId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 260
+        && data.type in ['episode', 'series', 'movie']
+        && isOptionalAssetOrHttpUrl(data.poster, 600)
+        && (!('widePoster' in data) || isOptionalAssetOrHttpUrl(data.widePoster, 600))
+        && data.story is string
+        && data.story.size() <= 2000
+        && (!('cast' in data) || (data.cast is list && data.cast.size() <= 25 && (data.cast.size() == 0 || data.cast[0] is string)))
+        && (!('badge' in data) || (data.badge is string && data.badge.size() <= 64))
+        && data.featured is bool
+        && (!('servers' in data) || (data.servers is list && data.servers.size() <= 20 && (data.servers.size() == 0 || data.servers[0] is map)))
+        && (!('episodes' in data) || (data.episodes is list && data.episodes.size() <= 120 && (data.episodes.size() == 0 || data.episodes[0] is map)))
+        && isValidId(data.createdBy)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExternalSource(data, sourceId) {
+      return data.keys().hasAll(['id', 'name', 'baseUrl', 'enabled', 'autoSync', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'baseUrl', 'enabled', 'autoSync', 'sections', 'lastSyncedAt', 'lastImportedCount', 'lastSkippedDuplicates', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == sourceId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isRequiredHttpUrl(data.baseUrl, 500)
+        && data.enabled is bool
+        && data.autoSync is bool
+        && (!('sections' in data) || (data.sections is list && data.sections.size() <= 30 && (data.sections.size() == 0 || data.sections[0] is map)))
+        && (!('lastSyncedAt' in data) || data.lastSyncedAt is number)
+        && (!('lastImportedCount' in data) || data.lastImportedCount is number)
+        && (!('lastSkippedDuplicates' in data) || data.lastSkippedDuplicates is number)
+        && isValidId(data.createdBy)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHiddenItem(data, itemId) {
+      return data.keys().hasAll(['id', 'url', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'url', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == itemId
+        && isRequiredHttpUrl(data.url, 600)
+        && isValidId(data.createdBy)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutomationLog(data, logId) {
+      return data.keys().hasAll(['id', 'jobId', 'status', 'summary', 'durationMs', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'jobId', 'status', 'summary', 'durationMs', 'createdBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == logId
+        && data.jobId in ['upstream_sync', 'external_sources', 'android_bridge', 'api_v3_gateway', 'firestore_sync']
+        && data.status in ['ok', 'warn', 'error']
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 300
+        && data.durationMs is number
+        && data.durationMs >= 0
+        && data.durationMs <= 600000
+        && isValidId(data.createdBy)
+        && data.createdBy == request.auth.uid
+        && data.createdAt is timestamp;
     }
 
     match /users/{userId} {
@@ -199,14 +336,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title',
-            'poster',
-            'seriesTitle',
-            'seriesUrl',
-            'episodeNumber',
-            'progressSeconds',
-            'durationSeconds',
-            'updatedAt'
+            'title', 'poster', 'seriesTitle', 'seriesUrl', 'episodeNumber',
+            'progressSeconds', 'durationSeconds', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
@@ -229,11 +360,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title',
-            'seriesUrl',
-            'episodeNumber',
-            'watched',
-            'updatedAt'
+            'title', 'seriesUrl', 'episodeNumber', 'watched', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
@@ -259,16 +386,82 @@ service cloud.firestore {
     }
 
     match /config/{configId} {
-      allow get: if configId == 'site';
+      allow get: if (configId == 'site') || (configId == 'android' && isAdmin());
       allow list: if false;
       allow create, update: if isAdmin()
-        && configId == 'site'
-        && incoming().keys().hasAll(['siteName', 'updatedAt'])
-        && incoming().siteName is string
-        && incoming().siteName.size() >= 1
-        && incoming().siteName.size() <= 80
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'site' && isValidSiteConfig(incoming())) ||
+          (configId == 'android' && isValidAndroidConfig(incoming()))
+        );
       allow delete: if false;
+    }
+
+    match /customMedia/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(mediaId)
+        && isValidCustomMedia(incoming(), mediaId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(mediaId)
+        && isValidCustomMedia(incoming(), mediaId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'type', 'poster', 'widePoster', 'story', 'cast',
+          'badge', 'featured', 'servers', 'episodes', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    match /externalSources/{sourceId} {
+      allow get: if isAdmin() && isValidId(sourceId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(sourceId)
+        && isValidExternalSource(incoming(), sourceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(sourceId)
+        && isValidExternalSource(incoming(), sourceId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'baseUrl', 'enabled', 'autoSync', 'sections',
+          'lastSyncedAt', 'lastImportedCount', 'lastSkippedDuplicates', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(sourceId);
+    }
+
+    match /hiddenItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(itemId)
+        && isValidHiddenItem(incoming(), itemId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /automationLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAutomationLog(incoming(), logId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
     }
 
     match /admins/{userId} {

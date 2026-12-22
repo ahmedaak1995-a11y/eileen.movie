@@ -1,4 +1,5 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {onAuthStateChanged, type User} from 'firebase/auth';
 import {
   ArrowDown,
   ArrowRight,
@@ -6,6 +7,7 @@ import {
   Check,
   Code2,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -30,6 +32,9 @@ import {
 import type {
   AdminSnapshot,
   AndroidBridgeSettings,
+  AutomationJobId,
+  AutomationJobStatus,
+  AutomationLogEntry,
   CustomEpisodeEntry,
   CustomMediaEntry,
   CustomServerEntry,
@@ -48,8 +53,31 @@ import type {
   WatermarkPosition,
 } from '../types.ts';
 import {ApiDocsView} from './ApiDocsView.tsx';
+import {DatabaseAutomationTab} from './DatabaseAutomationTab.tsx';
 import {PlayerWatermark} from './PlayerWatermark.tsx';
 import {EILIN_LOGO_URL} from '../lib/branding.ts';
+import {auth, signInWithGoogle, signOutAccount} from '../lib/firebase.ts';
+import {
+  ADMIN_EMAIL,
+  appendAutomationLogInCloud,
+  deleteCustomMediaInCloud,
+  deleteExternalSourceInCloud,
+  isVerifiedAdminUser,
+  pinCuratedPickInCloud,
+  removeCuratedPickInCloud,
+  saveAndroidBridgeConfigInCloud,
+  saveCustomMediaInCloud,
+  saveExternalSourceInCloud,
+  saveSiteConfigInCloud,
+  setHiddenItemInCloud,
+  subscribeAndroidBridgeConfig,
+  subscribeAutomationLogs,
+  subscribeCuratedPicks,
+  subscribeCustomMedia,
+  subscribeExternalSources,
+  subscribeHiddenItems,
+  subscribeSiteConfig,
+} from '../lib/cloudStore.ts';
 import {
   EFFECT_CATEGORY_LABELS,
   LOGO_TEXT_EFFECTS,
@@ -65,6 +93,7 @@ interface AdminDashboardProps {
 
 type AdminTab =
   | 'overview'
+  | 'database'
   | 'settings'
   | 'catalog'
   | 'sources'
@@ -72,6 +101,13 @@ type AdminTab =
   | 'android'
   | 'integration'
   | 'security';
+
+interface AutomationOverview {
+  jobs: AutomationJobStatus[];
+  logs: AutomationLogEntry[];
+  revision?: number;
+  liveAndroidClients?: number;
+}
 
 interface DashboardResponse {
   ok: boolean;
@@ -85,6 +121,7 @@ interface DashboardResponse {
     fetchedAt: number;
     dailyDate: string;
   };
+  automation?: AutomationOverview;
   system: {
     apiKeyProtected: boolean;
     permanentApiKeyMeta?: {
@@ -215,6 +252,34 @@ export function AdminDashboard({
   } | null>(null);
   const [testingAndroidSync, setTestingAndroidSync] = useState(false);
 
+  // Real Firestore Database & Automation Engine State
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [automationJobs, setAutomationJobs] = useState<AutomationJobStatus[]>([]);
+  const [automationLogs, setAutomationLogs] = useState<AutomationLogEntry[]>([]);
+  const [cloudLogs, setCloudLogs] = useState<AutomationLogEntry[]>([]);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [runningJobId, setRunningJobId] = useState<string | null>(null);
+  const [syncingDb, setSyncingDb] = useState(false);
+  const [cloudCounts, setCloudCounts] = useState({
+    curated: 0,
+    customMedia: 0,
+    externalSources: 0,
+    hiddenItems: 0,
+    cloudLogs: 0,
+    hasSiteConfig: false,
+    hasAndroidConfig: false,
+  });
+  const cloudSnapshotRef = useRef<{
+    settings?: Partial<SiteSettings>;
+    androidBridge?: Partial<AndroidBridgeSettings>;
+    curatedOverrides?: MediaItem[];
+    customMedia?: CustomMediaEntry[];
+    externalSources?: ExternalSourceConfig[];
+    hiddenUrls?: string[];
+  }>({});
+  const hydratedDigestRef = useRef<string>('');
+  const isCloudAdmin = isVerifiedAdminUser(cloudUser);
+
   const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
     setToast({kind, text});
     window.setTimeout(() => {
@@ -238,6 +303,10 @@ export function AdminDashboard({
         setDashboard(data);
         setSettingsDraft(data.snapshot.settings);
         setAndroidDraft(data.snapshot.androidBridge);
+        if (data.automation) {
+          setAutomationJobs(data.automation.jobs || []);
+          setAutomationLogs(data.automation.logs || []);
+        }
         if (data.system.permanentApiKeyMeta) {
           setPermanentKeyMeta(data.system.permanentApiKeyMeta);
         }
@@ -297,6 +366,344 @@ export function AdminDashboard({
     };
   }, [loadDashboard]);
 
+  // Listen to Firebase Auth state for verified admin cloud access
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time SSE stream from Express automation engine
+  useEffect(() => {
+    if (!authenticated) {
+      setSseConnected(false);
+      return;
+    }
+    const es = new EventSource('/api/admin/live-events', {withCredentials: true});
+    const applyOverview = (raw: string) => {
+      try {
+        const data = JSON.parse(raw) as AutomationOverview;
+        if (Array.isArray(data.jobs)) setAutomationJobs(data.jobs);
+        if (Array.isArray(data.logs)) setAutomationLogs(data.logs);
+        if (typeof data.revision === 'number') setPlatformRevision(data.revision);
+        if (typeof data.liveAndroidClients === 'number') {
+          setLiveClients(data.liveAndroidClients);
+        }
+      } catch {
+        // Ignore malformed event frame
+      }
+    };
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.addEventListener('snapshot', (e) => applyOverview((e as MessageEvent).data));
+    es.addEventListener('automation', (e) => applyOverview((e as MessageEvent).data));
+    es.addEventListener('revision', (e) => {
+      try {
+        const data = JSON.parse((e as MessageEvent).data) as {
+          revision?: number;
+          liveAndroidClients?: number;
+        };
+        if (typeof data.revision === 'number') setPlatformRevision(data.revision);
+        if (typeof data.liveAndroidClients === 'number') {
+          setLiveClients(data.liveAndroidClients);
+        }
+      } catch {
+        // Ignore malformed event frame
+      }
+    });
+    return () => {
+      es.close();
+      setSseConnected(false);
+    };
+  }, [authenticated]);
+
+  // Read-only real-time Firestore listeners (never write back inside onSnapshot)
+  useEffect(() => {
+    if (!authenticated || !cloudUser || !isVerifiedAdminUser(cloudUser)) {
+      return;
+    }
+    const unsubs: Array<() => void> = [];
+    const safeErr = () => {};
+
+    unsubs.push(
+      subscribeSiteConfig((cfg) => {
+        cloudSnapshotRef.current.settings = cfg;
+        setCloudCounts((prev) => ({...prev, hasSiteConfig: true}));
+      }, safeErr),
+    );
+    unsubs.push(
+      subscribeAndroidBridgeConfig(
+        cloudUser,
+        (cfg) => {
+          cloudSnapshotRef.current.androidBridge = cfg;
+          setCloudCounts((prev) => ({...prev, hasAndroidConfig: true}));
+        },
+        safeErr,
+      ),
+    );
+    unsubs.push(
+      subscribeCuratedPicks((items) => {
+        cloudSnapshotRef.current.curatedOverrides = items;
+        setCloudCounts((prev) => ({...prev, curated: items.length}));
+      }, safeErr),
+    );
+    unsubs.push(
+      subscribeCustomMedia((items) => {
+        cloudSnapshotRef.current.customMedia = items;
+        setCloudCounts((prev) => ({...prev, customMedia: items.length}));
+      }, safeErr),
+    );
+    unsubs.push(
+      subscribeExternalSources(
+        cloudUser,
+        (items) => {
+          cloudSnapshotRef.current.externalSources = items;
+          setCloudCounts((prev) => ({...prev, externalSources: items.length}));
+        },
+        safeErr,
+      ),
+    );
+    unsubs.push(
+      subscribeHiddenItems((urls) => {
+        cloudSnapshotRef.current.hiddenUrls = urls;
+        setCloudCounts((prev) => ({...prev, hiddenItems: urls.length}));
+      }, safeErr),
+    );
+    unsubs.push(
+      subscribeAutomationLogs(
+        cloudUser,
+        (logs) => {
+          setCloudLogs(logs);
+          setCloudCounts((prev) => ({...prev, cloudLogs: logs.length}));
+        },
+        safeErr,
+      ),
+    );
+
+    return () => {
+      for (const fn of unsubs) fn();
+    };
+  }, [authenticated, cloudUser]);
+
+  // Safely auto-hydrate server cache when real non-empty Firestore records change (debounced, no write-back)
+  useEffect(() => {
+    if (!authenticated || !cloudUser || !isVerifiedAdminUser(cloudUser)) return;
+    const hasAnyRealData =
+      cloudCounts.hasSiteConfig ||
+      cloudCounts.hasAndroidConfig ||
+      cloudCounts.curated > 0 ||
+      cloudCounts.customMedia > 0 ||
+      cloudCounts.externalSources > 0 ||
+      cloudCounts.hiddenItems > 0;
+    if (!hasAnyRealData) return;
+
+    const timer = window.setTimeout(() => {
+      const snap = cloudSnapshotRef.current;
+      const safePayload: typeof snap = {};
+      if (snap.settings) safePayload.settings = snap.settings;
+      if (snap.androidBridge) safePayload.androidBridge = snap.androidBridge;
+      if (Array.isArray(snap.curatedOverrides) && snap.curatedOverrides.length > 0) {
+        safePayload.curatedOverrides = snap.curatedOverrides;
+      }
+      if (Array.isArray(snap.customMedia) && snap.customMedia.length > 0) {
+        safePayload.customMedia = snap.customMedia;
+      }
+      if (Array.isArray(snap.externalSources) && snap.externalSources.length > 0) {
+        safePayload.externalSources = snap.externalSources;
+      }
+      if (Array.isArray(snap.hiddenUrls) && snap.hiddenUrls.length > 0) {
+        safePayload.hiddenUrls = snap.hiddenUrls;
+      }
+      const digest = JSON.stringify(safePayload);
+      if (digest === '{}' || digest === hydratedDigestRef.current) return;
+      hydratedDigestRef.current = digest;
+
+      fetch('/api/admin/database/hydrate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: digest,
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.ok) {
+            if (data.automation) {
+              setAutomationJobs(data.automation.jobs || []);
+              setAutomationLogs(data.automation.logs || []);
+            }
+            if (typeof data.revision === 'number') setPlatformRevision(data.revision);
+            if (data.snapshot?.settings) onSettingsUpdated?.(data.snapshot.settings);
+          }
+        })
+        .catch(() => {
+          hydratedDigestRef.current = '';
+        });
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [authenticated, cloudUser, cloudCounts, onSettingsUpdated]);
+
+  const handleSignInGoogleCloud = async () => {
+    try {
+      const user = await signInWithGoogle();
+      if (!user) return;
+      if (isVerifiedAdminUser(user)) {
+        showToast('ok', 'تم ربط حساب الإدارة السحابي بقاعدة بيانات Firestore');
+      } else {
+        showToast('err', `هذا الحساب غير مخوّل للإدارة — استخدم ${ADMIN_EMAIL}`);
+      }
+    } catch {
+      showToast('err', 'تعذر تسجيل الدخول بحساب Google');
+    }
+  };
+
+  const handleSignOutGoogleCloud = async () => {
+    await signOutAccount().catch(() => {});
+    cloudSnapshotRef.current = {};
+    hydratedDigestRef.current = '';
+    setCloudLogs([]);
+    setCloudCounts({
+      curated: 0,
+      customMedia: 0,
+      externalSources: 0,
+      hiddenItems: 0,
+      cloudLogs: 0,
+      hasSiteConfig: false,
+      hasAndroidConfig: false,
+    });
+    showToast('ok', 'تم فصل الربط السحابي عن هذه الجلسة');
+  };
+
+  const handleRunAutomationJob = async (jobId: AutomationJobId | 'all') => {
+    setRunningJobId(jobId);
+    const start = Date.now();
+    try {
+      const res = await fetch('/api/admin/automation/run', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify({jobId}),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        if (Array.isArray(data.jobs)) setAutomationJobs(data.jobs);
+        if (Array.isArray(data.logs)) setAutomationLogs(data.logs);
+        if (typeof data.revision === 'number') setPlatformRevision(data.revision);
+        if (typeof data.liveAndroidClients === 'number') setLiveClients(data.liveAndroidClients);
+        showToast(
+          'ok',
+          jobId === 'all'
+            ? 'تم تشغيل وتحديث جميع السيرفرات والسيكربتات بنجاح'
+            : 'تم تحديث السيكربت المطلوب بنجاح',
+        );
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void appendAutomationLogInCloud(cloudUser, {
+            jobId: jobId === 'all' ? 'upstream_sync' : jobId,
+            status: 'ok',
+            summary:
+              jobId === 'all'
+                ? 'تشغيل دورة تحديث شاملة لجميع السيرفرات والسيكربتات'
+                : `تشغيل يدوي لسيكربت ${jobId}`,
+            durationMs: Date.now() - start,
+          }).catch(() => {});
+        }
+        onCatalogMutated?.();
+      } else {
+        showToast('err', data.error || 'تعذر تشغيل التحديث التلقائي');
+      }
+    } catch {
+      showToast('err', 'تعذر الاتصال بمحرك الأتمتة');
+    } finally {
+      setRunningJobId(null);
+    }
+  };
+
+  const handlePushLocalToFirestore = async () => {
+    if (!cloudUser || !isVerifiedAdminUser(cloudUser) || !dashboard) {
+      showToast('err', 'اربط حساب الإدارة السحابي أولاً');
+      return;
+    }
+    setSyncingDb(true);
+    const start = Date.now();
+    try {
+      const snap = dashboard.snapshot;
+      await saveSiteConfigInCloud(cloudUser, snap.settings);
+      await saveAndroidBridgeConfigInCloud(cloudUser, snap.androidBridge);
+      for (const item of snap.curatedOverrides.slice(0, 24)) {
+        await pinCuratedPickInCloud(cloudUser, item);
+      }
+      for (const entry of snap.customMedia.slice(0, 100)) {
+        await saveCustomMediaInCloud(cloudUser, entry);
+      }
+      for (const src of snap.externalSources.slice(0, 25)) {
+        await saveExternalSourceInCloud(cloudUser, src);
+      }
+      for (const url of snap.hiddenUrls.slice(0, 200)) {
+        await setHiddenItemInCloud(cloudUser, url, true);
+      }
+      await appendAutomationLogInCloud(cloudUser, {
+        jobId: 'firestore_sync',
+        status: 'ok',
+        summary: `رفع نسخة كاملة إلى Firestore (${snap.curatedOverrides.length} مختار · ${snap.customMedia.length} حصري · ${snap.externalSources.length} مصدر)`,
+        durationMs: Date.now() - start,
+      });
+      showToast('ok', 'تم رفع ومزامنة كافة بيانات المنصة مع قاعدة Firestore الحقيقية');
+    } catch {
+      showToast('err', 'حدث خطأ أثناء رفع البيانات إلى Firestore');
+    } finally {
+      setSyncingDb(false);
+    }
+  };
+
+  const handleHydrateServerFromFirestore = async () => {
+    if (!cloudUser || !isVerifiedAdminUser(cloudUser)) {
+      showToast('err', 'اربط حساب الإدارة السحابي أولاً');
+      return;
+    }
+    const payload = cloudSnapshotRef.current;
+    const digest = JSON.stringify(payload);
+    if (digest === '{}') {
+      showToast('err', 'لا توجد بيانات محفوظة في Firestore بعد — اضغط رفع البيانات أولاً');
+      return;
+    }
+    setSyncingDb(true);
+    const start = Date.now();
+    try {
+      const res = await fetch('/api/admin/database/hydrate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        hydratedDigestRef.current = digest;
+        if (data.automation) {
+          setAutomationJobs(data.automation.jobs || []);
+          setAutomationLogs(data.automation.logs || []);
+        }
+        if (typeof data.revision === 'number') setPlatformRevision(data.revision);
+        await loadDashboard();
+        onCatalogMutated?.();
+        if (data.snapshot?.settings) onSettingsUpdated?.(data.snapshot.settings);
+        void appendAutomationLogInCloud(cloudUser, {
+          jobId: 'firestore_sync',
+          status: 'ok',
+          summary: `تحديث الخادم وبوابة API v3.0.0 من Firestore (#${data.revision})`,
+          durationMs: Date.now() - start,
+        }).catch(() => {});
+        showToast('ok', 'تم تحديث الخادم وبث البيانات الجديدة لجميع الأجهزة من Firestore');
+      } else {
+        showToast('err', data.error || 'تعذر تحديث الخادم من القاعدة');
+      }
+    } catch {
+      showToast('err', 'تعذر الاتصال بالخادم أثناء الاسترجاع');
+    } finally {
+      setSyncingDb(false);
+    }
+  };
+
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -355,6 +762,9 @@ export function AdminDashboard({
           prev ? {...prev, snapshot: {...prev.snapshot, settings: data.settings}} : prev,
         );
         onSettingsUpdated?.(data.settings);
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void saveSiteConfigInCloud(cloudUser, data.settings).catch(() => {});
+        }
         showToast('ok', 'تم حفظ إعدادات المنصة بنجاح');
       } else {
         showToast('err', data.error || 'فشل حفظ الإعدادات');
@@ -367,10 +777,19 @@ export function AdminDashboard({
   };
 
   const handleForceSync = async () => {
+    const start = Date.now();
     try {
       const res = await fetch('/api/admin/sync', {method: 'POST', credentials: 'include'});
       const data = await res.json();
       if (data.ok) {
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void appendAutomationLogInCloud(cloudUser, {
+            jobId: 'upstream_sync',
+            status: 'ok',
+            summary: `مزامنة فورية للكتالوج (#${data.revision || platformRevision})`,
+            durationMs: Date.now() - start,
+          }).catch(() => {});
+        }
         showToast('ok', 'تم تحديث ومزامنة الكتالوج من المصدر بنجاح');
         await loadDashboard();
         onCatalogMutated?.();
@@ -399,6 +818,16 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void pinCuratedPickInCloud(cloudUser, {
+            id: curatedUrl.trim(),
+            title: curatedTitle.trim(),
+            url: curatedUrl.trim(),
+            poster: curatedPoster.trim(),
+            type: curatedType,
+            badge: curatedBadge.trim(),
+          }).catch(() => {});
+        }
         setCuratedTitle('');
         setCuratedUrl('');
         setCuratedPoster('');
@@ -422,6 +851,9 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+        void removeCuratedPickInCloud(cloudUser, url).catch(() => {});
+      }
       showToast('ok', 'تمت الإزالة من المختارات');
       await loadDashboard();
       onCatalogMutated?.();
@@ -457,6 +889,9 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+        void setHiddenItemInCloud(cloudUser, url.trim(), hidden).catch(() => {});
+      }
       setHideUrlInput('');
       showToast('ok', hidden ? 'تم إخفاء الرابط من المنصة' : 'تمت إعادة إظهار الرابط');
       await loadDashboard();
@@ -517,6 +952,9 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      if (cloudUser && isVerifiedAdminUser(cloudUser) && data.entry) {
+        void saveCustomMediaInCloud(cloudUser, data.entry).catch(() => {});
+      }
       setCustomTitle('');
       setCustomPoster('');
       setCustomWidePoster('');
@@ -537,6 +975,9 @@ export function AdminDashboard({
       credentials: 'include',
     });
     if ((await res.json()).ok) {
+      if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+        void deleteCustomMediaInCloud(cloudUser, id).catch(() => {});
+      }
       showToast('ok', 'تم حذف العمل المخصص');
       await loadDashboard();
       onCatalogMutated?.();
@@ -670,6 +1111,9 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        if (cloudUser && isVerifiedAdminUser(cloudUser) && data.source) {
+          void saveExternalSourceInCloud(cloudUser, data.source).catch(() => {});
+        }
         setInspectedSource(null);
         setSourceInspectUrl('');
         showToast('ok', 'تم اعتماد المصدر وجلب الأقسام مع منع التكرار');
@@ -695,6 +1139,9 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        if (cloudUser && isVerifiedAdminUser(cloudUser) && data.source) {
+          void saveExternalSourceInCloud(cloudUser, data.source).catch(() => {});
+        }
         showToast('ok', !src.enabled ? 'تم تفعيل المصدر الخارجي' : 'تم إيقاف المصدر الخارجي');
         await loadDashboard();
         onCatalogMutated?.();
@@ -711,6 +1158,9 @@ export function AdminDashboard({
         credentials: 'include',
       });
       if ((await res.json()).ok) {
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void deleteExternalSourceInCloud(cloudUser, id).catch(() => {});
+        }
         showToast('ok', 'تم حذف المصدر وأقسامه المستوردة');
         await loadDashboard();
         onCatalogMutated?.();
@@ -734,6 +1184,9 @@ export function AdminDashboard({
       const data = await res.json();
       if (data.ok) {
         setAndroidDraft(data.androidBridge);
+        if (cloudUser && isVerifiedAdminUser(cloudUser) && data.androidBridge) {
+          void saveAndroidBridgeConfigInCloud(cloudUser, data.androidBridge).catch(() => {});
+        }
         showToast('ok', 'تم حفظ إعدادات سيرفر الأندرويد الصامت');
         await loadDashboard();
       } else {
@@ -760,6 +1213,7 @@ export function AdminDashboard({
 
   const handlePushLiveNow = async () => {
     setPushingLive(true);
+    const start = Date.now();
     try {
       const res = await fetch('/api/admin/android-bridge/push-now', {
         method: 'POST',
@@ -772,6 +1226,14 @@ export function AdminDashboard({
         }
         if (typeof data.event?.revision === 'number') {
           setPlatformRevision(data.event.revision);
+        }
+        if (cloudUser && isVerifiedAdminUser(cloudUser)) {
+          void appendAutomationLogInCloud(cloudUser, {
+            jobId: 'android_bridge',
+            status: 'ok',
+            summary: `بث لحظي لتطبيق الأندرويد (#${data.event?.revision || platformRevision})`,
+            durationMs: Date.now() - start,
+          }).catch(() => {});
         }
         showToast('ok', 'تم بث التحديث اللحظي لجميع أجهزة الأندرويد المتصلة');
         await loadDashboard();
@@ -926,6 +1388,7 @@ export function AdminDashboard({
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const tabs: Array<{id: AdminTab; label: string; icon: typeof LayoutDashboard}> = [
     {id: 'overview', label: 'نظرة عامة', icon: LayoutDashboard},
+    {id: 'database', label: 'قاعدة البيانات والأتمتة', icon: Database},
     {id: 'settings', label: 'المنصة والانترو', icon: Settings},
     {id: 'catalog', label: 'المختارات والمحتوى', icon: Film},
     {id: 'sources', label: 'المصادر الخارجية', icon: Globe},
@@ -1026,7 +1489,30 @@ export function AdminDashboard({
         ) : (
           dashboard && (
             <>
-              {/* TAB 1: OVERVIEW */}
+              {/* TAB 1: DATABASE & REAL-TIME AUTOMATION */}
+              {activeTab === 'database' && (
+                <DatabaseAutomationTab
+                  cloudUser={cloudUser}
+                  isCloudAdmin={isCloudAdmin}
+                  adminEmailHint={ADMIN_EMAIL}
+                  onSignInGoogle={handleSignInGoogleCloud}
+                  onSignOutGoogle={handleSignOutGoogleCloud}
+                  jobs={automationJobs}
+                  serverLogs={automationLogs}
+                  cloudLogs={cloudLogs}
+                  collectionCounts={cloudCounts}
+                  revision={platformRevision}
+                  liveAndroidClients={liveClients}
+                  sseConnected={sseConnected}
+                  runningJobId={runningJobId}
+                  syncingDb={syncingDb}
+                  onRunJob={handleRunAutomationJob}
+                  onPushLocalToFirestore={handlePushLocalToFirestore}
+                  onHydrateServerFromFirestore={handleHydrateServerFromFirestore}
+                />
+              )}
+
+              {/* TAB 2: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-6 animate-view-enter">
                   <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] pb-4">

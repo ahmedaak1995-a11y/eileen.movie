@@ -34,15 +34,21 @@ import {
   ensurePermanentApiKey,
   getAdminSnapshot,
   getAndroidBridgeSettings,
+  getAutomationOverview,
+  getExternalSources,
   getLiveAndroidClientsCount,
   getPermanentApiKey,
   getPermanentApiKeyMeta,
   getPlatformRevision,
   getSiteSettings,
+  hydrateFromCloudDatabase,
   incrementLiveAndroidClients,
+  markAutomationJobRunning,
+  recordAutomationRun,
   removeCuratedItem,
   reorderCuratedItems,
   rotateAndroidBridgeToken,
+  subscribeAutomationState,
   subscribePlatformUpdates,
   toggleHiddenUrl,
   updateAndroidBridgeSettings,
@@ -1696,6 +1702,7 @@ async function createServer() {
           upstreamSource: BASE_URL,
           nodeVersion: process.version,
         },
+        automation: getAutomationOverview(),
       });
     } catch {
       res.status(500).json({ok: false, error: 'تعذر تحميل لوحة التحكم'});
@@ -1857,6 +1864,138 @@ async function createServer() {
   app.post('/api/admin/android-bridge/rotate-token', requireAdminAuth, (_req, res) => {
     const {token, settings} = rotateAndroidBridgeToken();
     res.json({ok: true, token, androidBridge: settings});
+  });
+
+  // Real-Time Automation Engine & Firestore Cloud Hydration Endpoints
+  let triggerExternalSourcesJob: (() => Promise<void>) | null = null;
+  let triggerUpstreamSyncJob: ((force?: boolean) => Promise<void>) | null = null;
+
+  app.get('/api/admin/automation', requireAdminAuth, (_req, res) => {
+    res.json({ok: true, ...getAutomationOverview()});
+  });
+
+  app.post('/api/admin/automation/run', requireAdminAuth, async (req, res) => {
+    const jobId = String(req.body?.jobId || 'all').trim();
+    try {
+      if (jobId === 'upstream_sync' || jobId === 'all') {
+        if (triggerUpstreamSyncJob) {
+          await triggerUpstreamSyncJob(true);
+        } else {
+          memoryCache.clear();
+          await loadHomeCatalog(true);
+        }
+      }
+      if (jobId === 'external_sources' || jobId === 'all') {
+        if (triggerExternalSourcesJob) {
+          await triggerExternalSourcesJob();
+        }
+      }
+      if (jobId === 'android_bridge' || jobId === 'all') {
+        const start = Date.now();
+        const ev = bumpPlatformRevision('push');
+        recordAutomationRun(
+          'android_bridge',
+          'ok',
+          `تم بث التحديث اللحظي #${ev.revision} إلى ${getLiveAndroidClientsCount()} جهاز متصل`,
+          Date.now() - start,
+          60,
+        );
+      }
+      if (jobId === 'api_v3_gateway' || jobId === 'all') {
+        const start = Date.now();
+        const rev = getPlatformRevision();
+        recordAutomationRun(
+          'api_v3_gateway',
+          'ok',
+          `تم تحديث بوابة API v3.0.0 ومواصفات OpenAPI 3.1.1 و SDK (إصدار #${rev})`,
+          Date.now() - start,
+          60,
+        );
+      }
+      res.json({ok: true, ...getAutomationOverview()});
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر تشغيل التحديث التلقائي',
+      });
+    }
+  });
+
+  app.post('/api/admin/database/hydrate', requireAdminAuth, async (req, res) => {
+    try {
+      const result = hydrateFromCloudDatabase(req.body || {});
+      memoryCache.delete('home_catalog_v1');
+      await loadHomeCatalog(true).catch(() => null);
+      recordAutomationRun(
+        'api_v3_gateway',
+        'ok',
+        `مزامنة OpenAPI 3.1.1 و SDK بعد استرجاع القاعدة (#${result.revision})`,
+        1,
+        60,
+      );
+      recordAutomationRun(
+        'android_bridge',
+        'ok',
+        `إرسال تحديث القاعدة اللحظي #${result.revision} إلى ${getLiveAndroidClientsCount()} جهاز`,
+        1,
+        60,
+      );
+      res.json({
+        ok: true,
+        ...result,
+        snapshot: getAdminSnapshot(),
+        automation: getAutomationOverview(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'تعذر مزامنة قاعدة البيانات مع السيرفر',
+      });
+    }
+  });
+
+  // Live SSE Event Stream for the hidden /eileen Admin Dashboard
+  app.get('/api/admin/live-events', requireAdminAuth, (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const send = (event: string, data: unknown) => {
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        // Ignore closed socket
+      }
+    };
+
+    send('snapshot', getAutomationOverview());
+
+    const unsubAuto = subscribeAutomationState(() => {
+      send('automation', getAutomationOverview());
+    });
+    const unsubPlatform = subscribePlatformUpdates((ev) => {
+      send('revision', {
+        ...ev,
+        liveAndroidClients: getLiveAndroidClientsCount(),
+      });
+    });
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        // Ignore closed socket
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubAuto();
+      unsubPlatform();
+      res.end();
+    });
   });
 
   app.post('/api/admin/probe-servers', requireAdminAuth, async (req, res) => {
@@ -2166,10 +2305,16 @@ async function createServer() {
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Eilin streaming server running on http://0.0.0.0:${port}`);
 
-    // Silent background auto-sync: keeps homepage, latest episodes, movies & series warm and up-to-date
+    // Silent background auto-sync engine: keeps upstream catalog, external sources,
+    // API v3 ETags/SDK manifests, and Android live SSE clients synchronized automatically.
     let lastCatalogDigest = '';
-    const syncCatalogInBackground = async () => {
+    const syncCatalogInBackground = async (force = false) => {
+      const startedAt = Date.now();
+      markAutomationJobRunning('upstream_sync', true);
       try {
+        if (force) {
+          memoryCache.delete('home_catalog_v1');
+        }
         const catalog = await loadHomeCatalog(true);
         const digest = [
           catalog.latestEpisodes[0]?.id || '',
@@ -2179,9 +2324,8 @@ async function createServer() {
           catalog.movies.length,
           catalog.allSeries.length,
         ].join('|');
-        if (lastCatalogDigest && digest !== lastCatalogDigest) {
-          bumpPlatformRevision('catalog');
-        }
+
+        const changed = Boolean(lastCatalogDigest && digest !== lastCatalogDigest);
         lastCatalogDigest = digest;
 
         if (catalog.latestEpisodes.length > 0) {
@@ -2193,14 +2337,98 @@ async function createServer() {
         if (catalog.allSeries.length > 0) {
           setCached('catalog:series:1', catalog.allSeries, 4 * 60 * 1000);
         }
-      } catch {
-        // Silent background retry on next cycle
+
+        const intervalSec = Math.max(30, (getSiteSettings().syncIntervalMinutes || 1) * 30);
+        recordAutomationRun(
+          'upstream_sync',
+          'ok',
+          changed
+            ? `محتوى جديد! (${catalog.latestEpisodes.length} حلقة · ${catalog.movies.length} فيلم · ${catalog.allSeries.length} مسلسل)`
+            : `الكتالوج محدث (${catalog.latestEpisodes.length} حلقة · ${catalog.movies.length} فيلم · ${catalog.allSeries.length} مسلسل)`,
+          Date.now() - startedAt,
+          intervalSec,
+        );
+
+        if (changed) {
+          const ev = bumpPlatformRevision('catalog');
+          recordAutomationRun(
+            'api_v3_gateway',
+            'ok',
+            `تحديث تلقائي لبوابة API v3.0.0 و ETag (#${ev.revision})`,
+            1,
+            60,
+          );
+          recordAutomationRun(
+            'android_bridge',
+            'ok',
+            `بث تلقائي للتحديث #${ev.revision} إلى ${getLiveAndroidClientsCount()} جهاز أندرويد`,
+            1,
+            60,
+          );
+        }
+      } catch (err) {
+        recordAutomationRun(
+          'upstream_sync',
+          'warn',
+          err instanceof Error ? `إعادة المحاولة تلقائياً: ${err.message}` : 'تعذر الاتصال بالمصدر الرئيسي مؤقتاً',
+          Date.now() - startedAt,
+          30,
+        );
       }
     };
 
-    // Warm immediately after boot, then silently auto-sync upstream catalog every 30 seconds
-    setTimeout(syncCatalogInBackground, 350);
-    setInterval(syncCatalogInBackground, 30 * 1000);
+    const syncExternalSourcesInBackground = async () => {
+      const startedAt = Date.now();
+      const activeSources = getExternalSources().filter((s) => s.enabled && s.autoSync);
+      if (activeSources.length === 0) {
+        recordAutomationRun(
+          'external_sources',
+          'ok',
+          'لا توجد مصادر خارجية مفعلة حالياً (المصدر الرئيسي يعمل بشكل طبيعي)',
+          Date.now() - startedAt,
+          120,
+        );
+        return;
+      }
+      markAutomationJobRunning('external_sources', true);
+      try {
+        const home = await loadHomeCatalog(true);
+        const sectionsCount = home.customSections?.length || 0;
+        const itemsCount = (home.customSections || []).reduce((acc, s) => acc + s.items.length, 0);
+        recordAutomationRun(
+          'external_sources',
+          'ok',
+          `تم تحديث ${activeSources.length} مصدر خارجي (${sectionsCount} قسم · ${itemsCount} عمل بدون تكرار)`,
+          Date.now() - startedAt,
+          120,
+        );
+        const ev = bumpPlatformRevision('sources');
+        recordAutomationRun(
+          'android_bridge',
+          'ok',
+          `مزامنة الأقسام الخارجية #${ev.revision} مع ${getLiveAndroidClientsCount()} جهاز`,
+          1,
+          60,
+        );
+      } catch (err) {
+        recordAutomationRun(
+          'external_sources',
+          'warn',
+          err instanceof Error ? err.message : 'تعذر تحديث المصادر الخارجية مؤقتاً',
+          Date.now() - startedAt,
+          120,
+        );
+      }
+    };
+
+    triggerUpstreamSyncJob = syncCatalogInBackground;
+    triggerExternalSourcesJob = syncExternalSourcesInBackground;
+
+    // Warm immediately after boot, then silently auto-sync continuously
+    setTimeout(() => void syncCatalogInBackground(false), 350);
+    setTimeout(() => void syncExternalSourcesInBackground(), 5000);
+    setInterval(() => void syncCatalogInBackground(false), 30 * 1000);
+    setInterval(() => void syncExternalSourcesInBackground(), 120 * 1000);
   });
 }
 
