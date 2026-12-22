@@ -3,6 +3,7 @@ import http from 'http';
 import * as cheerio from 'cheerio';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import {fileURLToPath} from 'url';
 import type {
   HomeCatalog,
@@ -105,6 +106,32 @@ function getCached<T>(key: string): {fresh: T | null; stale: T | null} {
   return {fresh: null, stale: null};
 }
 
+const CATALOG_DISK_CACHE_FILE = path.resolve(process.cwd(), 'data', 'catalog-cache.json');
+
+function loadHomeCatalogFromDisk(): HomeCatalog | null {
+  try {
+    if (!fs.existsSync(CATALOG_DISK_CACHE_FILE)) return null;
+    const raw = fs.readFileSync(CATALOG_DISK_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as HomeCatalog;
+    if (!parsed || !Array.isArray(parsed.latestEpisodes)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveHomeCatalogToDisk(catalog: HomeCatalog): void {
+  try {
+    const dir = path.dirname(CATALOG_DISK_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, {recursive: true});
+    const tmp = `${CATALOG_DISK_CACHE_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(catalog));
+    fs.renameSync(tmp, CATALOG_DISK_CACHE_FILE);
+  } catch {
+    // Non-fatal: keep serving from in-memory cache
+  }
+}
+
 function setCached<T>(key: string, data: T, ttlMs = 3 * 60 * 1000, staleMs = 12 * 60 * 60 * 1000) {
   const now = Date.now();
   memoryCache.set(key, {
@@ -112,6 +139,12 @@ function setCached<T>(key: string, data: T, ttlMs = 3 * 60 * 1000, staleMs = 12 
     expiresAt: now + ttlMs,
     staleAt: now + staleMs,
   });
+}
+
+// Hydrate L1 memory cache instantaneously from L2 disk snapshot at startup
+const _bootCatalog = loadHomeCatalogFromDisk();
+if (_bootCatalog) {
+  setCached('home_catalog_v1', _bootCatalog, 45 * 1000, 24 * 60 * 60 * 1000);
 }
 
 function isCustomEilinUrl(rawUrl: string): boolean {
@@ -1028,6 +1061,8 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
       dailyDate: todayKey,
     };
     setCached(cacheKey, catalog, 3 * 60 * 1000, 24 * 60 * 60 * 1000);
+    saveHomeCatalogToDisk(catalog);
+    bumpPlatformRevision('sync');
     return catalog;
   });
 
@@ -1566,8 +1601,48 @@ async function createServer() {
 
   // Public site & player runtime configuration controlled from /eileen admin dashboard
   app.get('/api/site-config', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=60');
     res.json({ok: true, settings: getSiteSettings()});
+  });
+
+  // Public read-only SSE live update channel so connected users auto-refresh silently
+  // whenever upstream sources, external sources, or admin changes publish new data.
+  app.get('/api/public/live-events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    const sendEvent = (event: string, payload: Record<string, unknown>) => {
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        // Ignore broken pipe; cleanup fires on close
+      }
+    };
+
+    sendEvent('ready', {
+      revision: getPlatformRevision(),
+      timestamp: Date.now(),
+    });
+
+    const unsub = subscribePlatformUpdates((ev) => {
+      sendEvent('update', {
+        revision: ev.revision,
+        reason: ev.reason,
+        timestamp: ev.timestamp,
+      });
+    });
+
+    const heartbeat = setInterval(() => {
+      sendEvent('ping', {timestamp: Date.now()});
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsub();
+    });
   });
 
   // Safe SSRF-validated image proxy for external apps or hotlink-restricted posters
@@ -2021,7 +2096,18 @@ async function createServer() {
     try {
       const refresh = req.query.refresh === '1';
       const data = await loadHomeCatalog(refresh);
-      res.json(data);
+      const body = JSON.stringify(data);
+      const etag = `W/"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 20)}"`;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('ETag', etag);
+      res.setHeader(
+        'Cache-Control',
+        refresh ? 'no-cache' : 'public, max-age=15, stale-while-revalidate=120',
+      );
+      if (!refresh && req.headers['if-none-match'] === etag) {
+        return res.status(304).end();
+      }
+      res.send(body);
     } catch (err) {
       res.status(502).json({
         error: 'تعذر الاتصال بالمصدر حالياً، يرجى المحاولة بعد لحظات.',
@@ -2111,7 +2197,15 @@ async function createServer() {
     }
   });
 
-  // Clean HLS manifest + segment streaming proxy (eliminates CORS & IP-bound token 403s)
+  // Clean HLS manifest + segment streaming proxy (eliminates CORS, IP-bound token 403s, and socket leaks on seek)
+  app.options('/api/hls-proxy', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.status(204).end();
+  });
+
   app.get('/api/hls-proxy', async (req, res) => {
     const targetUrl = String(req.query.url || '').trim();
     const ref = String(req.query.ref || 'https://arabhd.onl/').trim();
@@ -2119,9 +2213,19 @@ async function createServer() {
       return res.status(400).send('Invalid media URL');
     }
 
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 20000);
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
     try {
       const headers: Record<string, string> = {
         'User-Agent': USER_AGENT,
+        'Accept': '*/*',
         'Referer': isSafeExternalMediaUrl(ref) ? ref : 'https://arabhd.onl/',
       };
       if (req.headers.range) {
@@ -2130,24 +2234,29 @@ async function createServer() {
 
       const upstream = await fetch(targetUrl, {
         headers,
-        signal: AbortSignal.timeout(15000),
+        signal: abortController.signal,
       });
 
-      if (!upstream.ok) {
+      if (!upstream.ok && upstream.status !== 206) {
         return res.status(upstream.status).send('Upstream error');
       }
 
       const contentType = upstream.headers.get('content-type') || '';
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
 
+      const lowerUrl = targetUrl.toLowerCase().split('?')[0];
       const isPlaylistExt =
-        targetUrl.includes('.m3u8') ||
-        targetUrl.includes('master.txt') ||
+        lowerUrl.endsWith('.m3u8') ||
+        lowerUrl.endsWith('.m3u') ||
+        lowerUrl.includes('master.txt') ||
         contentType.includes('mpegurl') ||
-        contentType.includes('x-mpegURL');
+        contentType.includes('x-mpegurl');
 
       if (isPlaylistExt) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         const text = await upstream.text();
         if (text.includes('#EXTM3U')) {
           const base = new URL(upstream.url || targetUrl);
@@ -2157,22 +2266,49 @@ async function createServer() {
               const trimmed = line.trim();
               if (!trimmed || trimmed.startsWith('#')) {
                 return line.replace(/URI="([^"]+)"/g, (_, uri) => {
-                  const abs = new URL(uri, base).toString();
-                  return `URI="/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}"`;
+                  try {
+                    const abs = new URL(uri, base).toString();
+                    return `URI="/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}"`;
+                  } catch {
+                    return `URI="${uri}"`;
+                  }
                 });
               }
-              const abs = new URL(trimmed, base).toString();
-              return `/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}`;
+              try {
+                const abs = new URL(trimmed, base).toString();
+                return `/api/hls-proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}`;
+              } catch {
+                return line;
+              }
             })
             .join('\n');
-          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           return res.send(rewritten);
         }
         return res.send(text);
       }
 
+      // Cache immutable HLS segments aggressively for smooth scrubbing & replay
+      const isSegment =
+        lowerUrl.endsWith('.ts') ||
+        lowerUrl.endsWith('.m4s') ||
+        lowerUrl.endsWith('.mp4') ||
+        lowerUrl.endsWith('.aac') ||
+        lowerUrl.endsWith('.cmfv') ||
+        lowerUrl.endsWith('.cmfa');
+      res.setHeader(
+        'Cache-Control',
+        isSegment ? 'public, max-age=3600, stale-while-revalidate=600' : 'public, max-age=300',
+      );
+
       res.status(upstream.status);
-      if (contentType) res.setHeader('Content-Type', contentType);
+      if (contentType) {
+        res.setHeader('Content-Type', contentType);
+      } else if (lowerUrl.endsWith('.ts')) {
+        res.setHeader('Content-Type', 'video/mp2t');
+      } else if (lowerUrl.endsWith('.m4s') || lowerUrl.endsWith('.mp4')) {
+        res.setHeader('Content-Type', 'video/mp4');
+      }
       const contentLength = upstream.headers.get('content-length');
       const contentRange = upstream.headers.get('content-range');
       if (contentLength) res.setHeader('Content-Length', contentLength);
@@ -2180,28 +2316,48 @@ async function createServer() {
 
       if (!upstream.body) return res.end();
       const reader = upstream.body.getReader();
-      res.on('close', () => {
-        if (!res.writableFinished) {
-          reader.cancel().catch(() => {});
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done || abortController.signal.aborted) break;
+          if (!res.write(value)) {
+            await new Promise<void>((resolve) => {
+              const onDone = () => {
+                res.off('drain', onDone);
+                res.off('close', onDone);
+                resolve();
+              };
+              res.once('drain', onDone);
+              res.once('close', onDone);
+            });
+          }
         }
-      });
-      while (true) {
-        const {done, value} = await reader.read();
-        if (done) break;
-        if (!res.write(value)) {
-          await new Promise<void>((resolve) => res.once('drain', resolve));
-        }
+      } finally {
+        reader.cancel().catch(() => {});
       }
-      return res.end();
+      if (!res.writableEnded) res.end();
+      return;
     } catch {
-      if (!res.headersSent) {
+      if (!res.headersSent && !abortController.signal.aborted) {
         return res.status(502).send('Stream proxy error');
       }
-      return res.end();
+      if (!res.writableEnded) res.end();
+      return;
+    } finally {
+      clearTimeout(timeoutId);
+      res.off('close', onClientClose);
     }
   });
 
-  // Streaming byte-range proxy for direct MP4 servers (e.g., Express / cloud.mail.ru)
+  // Streaming byte-range proxy for direct MP4 servers (full iOS Safari/Apple TV/Android seek support)
+  app.options('/api/proxy-mp4', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.status(204).end();
+  });
+
   app.get('/api/proxy-mp4', async (req, res) => {
     const targetUrl = String(req.query.url || '').trim();
     const ref = String(req.query.ref || 'https://cloud.mail.ru/').trim();
@@ -2209,9 +2365,19 @@ async function createServer() {
       return res.status(400).send('Invalid MP4 URL');
     }
 
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 30000);
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
     try {
       const headers: Record<string, string> = {
         'User-Agent': USER_AGENT,
+        'Accept': '*/*',
         'Referer': isSafeExternalMediaUrl(ref) ? ref : 'https://cloud.mail.ru/',
       };
       if (req.headers.range) {
@@ -2220,15 +2386,17 @@ async function createServer() {
 
       const upstream = await fetch(targetUrl, {
         headers,
-        signal: AbortSignal.timeout(25000),
+        signal: abortController.signal,
       });
 
       res.status(upstream.status);
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Headers', 'Range');
+      res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
       res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
       res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      const ct = upstream.headers.get('content-type');
+      res.setHeader('Content-Type', ct && ct.includes('video') ? ct : 'video/mp4');
       const contentLength = upstream.headers.get('content-length');
       const contentRange = upstream.headers.get('content-range');
       if (contentLength) res.setHeader('Content-Length', contentLength);
@@ -2239,26 +2407,35 @@ async function createServer() {
       }
 
       const reader = upstream.body.getReader();
-      res.on('close', () => {
-        if (!res.writableFinished) {
-          reader.cancel().catch(() => {});
+      try {
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done || abortController.signal.aborted) break;
+          if (!res.write(value)) {
+            await new Promise<void>((resolve) => {
+              const onDone = () => {
+                res.off('drain', onDone);
+                res.off('close', onDone);
+                resolve();
+              };
+              res.once('drain', onDone);
+              res.once('close', onDone);
+            });
+          }
         }
-      });
-
-      while (true) {
-        const {done, value} = await reader.read();
-        if (done) break;
-        if (!res.write(value)) {
-          await new Promise<void>((resolve) => res.once('drain', resolve));
-        }
+      } finally {
+        reader.cancel().catch(() => {});
       }
-      res.end();
+      if (!res.writableEnded) res.end();
     } catch {
-      if (!res.headersSent) {
+      if (!res.headersSent && !abortController.signal.aborted) {
         res.status(502).send('Video stream unavailable');
-      } else {
+      } else if (!res.writableEnded) {
         res.end();
       }
+    } finally {
+      clearTimeout(timeoutId);
+      res.off('close', onClientClose);
     }
   });
 
@@ -2281,6 +2458,33 @@ async function createServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    // Self-unregister any stale dev-mode service worker left over in the browser
+    // so it never requests obsolete workbox-*.js files or receives HTML as JS.
+    app.get(['/dev-sw.js', '/sw.js'], (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(
+        `self.addEventListener('install', () => self.skipWaiting());\n` +
+          `self.addEventListener('activate', (e) => {\n` +
+          `  e.waitUntil((async () => {\n` +
+          `    const keys = await caches.keys();\n` +
+          `    await Promise.all(keys.map((k) => caches.delete(k)));\n` +
+          `    await self.registration.unregister();\n` +
+          `  })());\n` +
+          `});\n`,
+      );
+    });
+    app.get('/registerSW.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send('// Service worker disabled in dev preview\n');
+    });
+    app.get(/^\/workbox-[a-zA-Z0-9_-]+\.js$/, (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).send('// obsolete workbox chunk');
+    });
+
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -2294,8 +2498,30 @@ async function createServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
+      app.use(
+        express.static(distDir, {
+          setHeaders(res, filePath) {
+            if (
+              filePath.endsWith('index.html') ||
+              filePath.endsWith('sw.js') ||
+              filePath.endsWith('registerSW.js') ||
+              filePath.endsWith('manifest.webmanifest')
+            ) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        }),
+      );
+      // Never return index.html for missing JS/CSS/workbox/asset files (avoids "Unexpected token '<'")
+      app.get('*', (req, res) => {
+        if (
+          req.path.startsWith('/assets/') ||
+          /^\/workbox-[a-zA-Z0-9_-]+\.js$/.test(req.path) ||
+          /\.(js|mjs|css|map|png|jpg|jpeg|webp|svg|ico|woff2?|mp4|json)$/i.test(req.path)
+        ) {
+          return res.status(404).type('text/plain').send('Not Found');
+        }
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

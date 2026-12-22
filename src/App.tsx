@@ -24,7 +24,14 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import {EILIN_LOGO_URL} from './lib/branding.ts';
+import {DEFAULT_INTRO_VIDEO_URL, EILIN_LOGO_URL} from './lib/branding.ts';
+import {
+  normalizeSiteSettings,
+  readCachedCatalog,
+  readCachedSiteConfig,
+  writeCachedCatalog,
+  writeCachedSiteConfig,
+} from './lib/catalogCache.ts';
 import type {
   HomeCatalog,
   MediaItem,
@@ -74,9 +81,11 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   tagline: 'منصة الدراما والأفلام التركية',
   logoUrl: EILIN_LOGO_URL,
   introEnabled: true,
-  introDurationMs: 3000,
-  introSubtitle: 'عالم الدراما والأفلام التركية',
+  introDurationMs: 4200,
+  introSubtitle: 'عالم الدراما التركية',
   introEffect: 'crimson-burst',
+  introTextEffect: 'word-cascade',
+  introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
   showPlayerWatermark: true,
@@ -150,7 +159,10 @@ export default function App() {
   const [embedTarget] = useState<string | null>(() => getEmbedTargetFromQuery());
   const isEmbedMode = Boolean(embedTarget);
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isEileenAdminPath());
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
+    const cachedCfg = readCachedSiteConfig();
+    return cachedCfg ? normalizeSiteSettings(cachedCfg, DEFAULT_SITE_SETTINGS) : DEFAULT_SITE_SETTINGS;
+  });
   const [introDone, setIntroDone] = useState<boolean>(() => isEileenAdminPath() || Boolean(getEmbedTargetFromQuery()));
   const [view, setView] = useState<ViewState>(() => {
     const target = getEmbedTargetFromQuery();
@@ -158,9 +170,13 @@ export default function App() {
   });
   const [historyStack, setHistoryStack] = useState<ViewState[]>([]);
 
-  // Data states
-  const [homeData, setHomeData] = useState<HomeCatalog | null>(null);
-  const [homeLoading, setHomeLoading] = useState(true);
+  // Data states (instant 0ms paint from local SWR cache while background refresh runs)
+  const [homeData, setHomeData] = useState<HomeCatalog | null>(() =>
+    isEileenAdminPath() || Boolean(getEmbedTargetFromQuery()) ? null : readCachedCatalog(),
+  );
+  const [homeLoading, setHomeLoading] = useState<boolean>(() =>
+    isEileenAdminPath() || Boolean(getEmbedTargetFromQuery()) ? true : !readCachedCatalog(),
+  );
   const [homeError, setHomeError] = useState<string | null>(null);
 
   const [catalogItems, setCatalogItems] = useState<MediaItem[]>([]);
@@ -216,8 +232,11 @@ export default function App() {
     [watchedEntries],
   );
 
+  const homeDataRef = useRef<HomeCatalog | null>(homeData);
+  homeDataRef.current = homeData;
+
   const fetchHome = useCallback(async () => {
-    setHomeLoading(true);
+    setHomeLoading((prev) => (homeDataRef.current ? prev : true));
     setHomeError(null);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -225,6 +244,7 @@ export default function App() {
         if (!res.ok) throw new Error('تعذر تحميل الصفحة الرئيسية');
         const data: HomeCatalog = await res.json();
         setHomeData(data);
+        writeCachedCatalog(data);
         setHomeError(null);
         setHomeLoading(false);
         return;
@@ -234,7 +254,9 @@ export default function App() {
         }
       }
     }
-    setHomeError('حدث خطأ مؤقت أثناء جلب البيانات، يرجى إعادة المحاولة.');
+    setHomeError((prev) =>
+      homeDataRef.current ? prev : 'حدث خطأ مؤقت أثناء جلب البيانات، يرجى إعادة المحاولة.',
+    );
     setHomeLoading(false);
   }, []);
 
@@ -244,6 +266,7 @@ export default function App() {
       if (res.ok) {
         const data: HomeCatalog = await res.json();
         setHomeData(data);
+        writeCachedCatalog(data);
         setHomeError(null);
       }
     } catch {
@@ -257,8 +280,10 @@ export default function App() {
       if (!res.ok) return;
       const data = await res.json();
       if (data?.settings) {
-        setSiteSettings(data.settings);
-        if (!data.settings.introEnabled) {
+        const normalized = normalizeSiteSettings(data.settings, DEFAULT_SITE_SETTINGS);
+        setSiteSettings(normalized);
+        writeCachedSiteConfig(normalized);
+        if (!normalized.introEnabled) {
           setIntroDone(true);
         }
       }
@@ -304,12 +329,33 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('online', onOnline);
+
+    // Real-time Server-Sent Events subscription so users silently receive new episodes & settings
+    let evtSource: EventSource | null = null;
+    let refreshTimer: number | null = null;
+    try {
+      if (typeof EventSource !== 'undefined') {
+        evtSource = new EventSource('/api/public/live-events');
+        evtSource.addEventListener('update', () => {
+          if (refreshTimer) window.clearTimeout(refreshTimer);
+          refreshTimer = window.setTimeout(() => {
+            void silentRefreshHome();
+            void fetchSiteConfig();
+          }, 900);
+        });
+      }
+    } catch {
+      // Fallback polling interval continues seamlessly
+    }
+
     return () => {
       window.clearInterval(interval);
+      if (refreshTimer) window.clearTimeout(refreshTimer);
+      if (evtSource) evtSource.close();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('online', onOnline);
     };
-  }, [silentRefreshHome, fetchSiteConfig, isAdminRoute, siteSettings.syncIntervalMinutes]);
+  }, [silentRefreshHome, fetchSiteConfig, isAdminRoute, isEmbedMode, siteSettings.syncIntervalMinutes]);
 
   // Smooth scroll progress beam & parallax listener
   useEffect(() => {
@@ -353,14 +399,11 @@ export default function App() {
     );
     const unsubConfig = subscribeSiteConfig(
       (remote) => {
-        setSiteSettings((prev) => ({
-          ...prev,
-          ...remote,
-          siteName:
-            remote.siteName === 'ايلين سينما' || remote.siteName === 'أيلين سينما'
-              ? 'ايلين'
-              : remote.siteName || prev.siteName,
-        }));
+        setSiteSettings((prev) => {
+          const next = normalizeSiteSettings(remote, prev);
+          writeCachedSiteConfig(next);
+          return next;
+        });
       },
       () => {
         // Keep server-fetched config fallback
@@ -905,6 +948,8 @@ export default function App() {
           siteName={siteSettings.siteName}
           logoUrl={siteSettings.logoUrl || EILIN_LOGO_URL}
           effect={siteSettings.introEffect || 'crimson-burst'}
+          textEffect={siteSettings.introTextEffect || 'word-cascade'}
+          videoUrl={siteSettings.introVideoUrl || DEFAULT_INTRO_VIDEO_URL}
           onComplete={() => setIntroDone(true)}
         />
       )}

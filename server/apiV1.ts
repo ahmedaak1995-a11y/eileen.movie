@@ -285,7 +285,7 @@ function buildConfigPayload(
 ) {
   const logoAbs =
     makeAbsUrl(origin, settings.logoUrl) ||
-    `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`;
+    `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`;
   return {
     apiVersion: API_VERSION,
     openApiVersion: OPENAPI_VERSION,
@@ -1157,7 +1157,7 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
             return {
               watermarkLogoUrl:
                 makeAbsUrl(origin, s.logoUrl) ||
-                `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+                `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
               showWatermark: s.showPlayerWatermark,
               watermarkPosition: s.watermarkPosition,
               logoEffect: s.playerLogoEffect || 'cinema-pulse',

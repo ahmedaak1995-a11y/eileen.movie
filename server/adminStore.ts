@@ -34,17 +34,22 @@ export const DEFAULT_SERVER_ORDER = [
   'youtube',
 ];
 
-export const DEFAULT_LOGO_URL =
+export const LEGACY_LOGO_URL =
   '/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png';
+export const DEFAULT_LOGO_URL =
+  '/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg';
+export const DEFAULT_INTRO_VIDEO_URL = '/assets/eilin-intro-drama.mp4';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'ايلين',
-  tagline: 'عالم الدراما والأفلام التركية',
+  tagline: 'عالم الدراما التركية',
   logoUrl: DEFAULT_LOGO_URL,
   introEnabled: true,
-  introDurationMs: 3000,
-  introSubtitle: 'عالم الدراما والأفلام التركية',
+  introDurationMs: 4200,
+  introSubtitle: 'عالم الدراما التركية',
   introEffect: 'crimson-burst',
+  introTextEffect: 'word-cascade',
+  introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
   showPlayerWatermark: true,
@@ -392,6 +397,12 @@ function readSnapshotFromDisk(): StoredSnapshot {
           parsed.settings?.siteName === 'أيلين سينما'
             ? 'ايلين'
             : parsed.settings?.siteName || DEFAULT_SITE_SETTINGS.siteName,
+        logoUrl:
+          !parsed.settings?.logoUrl || parsed.settings.logoUrl === LEGACY_LOGO_URL
+            ? DEFAULT_LOGO_URL
+            : parsed.settings.logoUrl,
+        introVideoUrl: parsed.settings?.introVideoUrl || DEFAULT_INTRO_VIDEO_URL,
+        introTextEffect: parsed.settings?.introTextEffect || 'word-cascade',
         disabledServers: Array.isArray(parsed.settings?.disabledServers)
           ? parsed.settings.disabledServers.map((s) => String(s).toLowerCase()).slice(0, 30)
           : [],
@@ -765,6 +776,28 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
       partial.introEffect && (allowedIntroEffects as readonly string[]).includes(partial.introEffect)
         ? partial.introEffect
         : current.introEffect || 'crimson-burst',
+    introTextEffect:
+      typeof partial.introTextEffect === 'string' &&
+      [
+        'word-cascade',
+        'typewriter-cinema',
+        'blur-emerge',
+        'gold-shimmer',
+        'split-curtain',
+        'neon-pulse',
+        'zoom-impact',
+        'rise-dramatic',
+        'letter-spread',
+        'wave-drift',
+      ].includes(partial.introTextEffect)
+        ? partial.introTextEffect
+        : current.introTextEffect || 'word-cascade',
+    introVideoUrl: (() => {
+      const raw = typeof partial.introVideoUrl === 'string' ? partial.introVideoUrl.trim() : '';
+      if (!raw) return current.introVideoUrl || DEFAULT_INTRO_VIDEO_URL;
+      if (raw.startsWith('/') || isSafeHttpUrl(raw)) return raw.slice(0, 600);
+      return current.introVideoUrl || DEFAULT_INTRO_VIDEO_URL;
+    })(),
     heroRotateMs,
     autoPlayNextEpisode:
       typeof partial.autoPlayNextEpisode === 'boolean'

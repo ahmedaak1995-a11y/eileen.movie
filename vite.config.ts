@@ -59,11 +59,27 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**'],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /^\/workbox-/, /\.js$/],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/eilin-intro-drama\.mp4/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'eilin-intro-video-cache',
+                rangeRequests: true,
+                expiration: {
+                  maxEntries: 2,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
             {
               urlPattern: /\/assets\/aistudio\/.*/i,
               handler: 'CacheFirst',
@@ -102,7 +118,7 @@ export default defineConfig(() => {
             },
             {
               urlPattern: /\/api\/home/,
-              handler: 'NetworkFirst',
+              handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'eilin-home-catalog',
                 expiration: {
@@ -115,8 +131,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -144,7 +159,7 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'artplayer', 'hls.js'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

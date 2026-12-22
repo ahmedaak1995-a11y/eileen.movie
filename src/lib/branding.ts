@@ -1,4 +1,5 @@
 export const EILIN_LOGO_URL =
-  '/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png';
+  '/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg';
 
 export const EILIN_LOGO_FALLBACK = '/assets/eilin-icon-512.png';
+export const DEFAULT_INTRO_VIDEO_URL = '/assets/eilin-intro-drama.mp4';

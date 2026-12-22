@@ -45,14 +45,14 @@ export function renderSdkTemplate(
       },
       player: {
         embedUrlTemplate: `${origin}/?embed=1&id={id}`,
-        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
         supportsHls: true,
         supportsMp4: true,
         supportsAdFreeEmbed: true,
       },
       assets: {
-        logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
-        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+        logoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         faviconUrl: `${origin}/favicon.ico`,

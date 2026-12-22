@@ -109,6 +109,18 @@ export type PlayerLogoSize = 'sm' | 'md' | 'lg' | 'xl';
 export type PlayerLogoFrame = 'none' | 'rounded' | 'circle' | 'glass' | 'crimson';
 export type IntroEffect = 'cinema-zoom' | 'crimson-burst' | 'focus-reveal' | 'anamorphic-rise';
 
+export type IntroTextEffect =
+  | 'word-cascade'
+  | 'typewriter-cinema'
+  | 'blur-emerge'
+  | 'gold-shimmer'
+  | 'split-curtain'
+  | 'neon-pulse'
+  | 'zoom-impact'
+  | 'rise-dramatic'
+  | 'letter-spread'
+  | 'wave-drift';
+
 export type LogoTextEffectId =
   | 'slide-left'
   | 'slide-right'
@@ -144,6 +156,8 @@ export interface SiteSettings {
   introDurationMs: number;
   introSubtitle: string;
   introEffect?: IntroEffect;
+  introTextEffect?: IntroTextEffect;
+  introVideoUrl?: string;
   heroRotateMs: number;
   autoPlayNextEpisode: boolean;
   showPlayerWatermark: boolean;

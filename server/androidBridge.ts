@@ -221,7 +221,7 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
               authHeader: 'X-API-Key',
               permanentKeyNote: 'Paste your permanent X-API-Key from /eileen admin dashboard once.',
               assets: {
-                logoUrl: `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+                logoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
                 icon512Url: `${origin}/assets/eilin-icon-512.png`,
                 splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
               },
@@ -412,10 +412,10 @@ class EilinSilentSyncWorker(
         tagline: settings.tagline,
         logoUrl:
           makeAbs(origin, settings.logoUrl) ||
-          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+          `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
         watermarkLogoUrl:
           makeAbs(origin, settings.logoUrl) ||
-          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+          `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         splashBackdropUrl: `${origin}/assets/splash-backdrop-4k.jpg`,
@@ -432,7 +432,7 @@ class EilinSilentSyncWorker(
         watermarkPosition: settings.watermarkPosition,
         watermarkLogoUrl:
           makeAbs(origin, settings.logoUrl) ||
-          `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+          `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
         logoEffect: settings.playerLogoEffect || 'cinema-pulse',
         logoSpeed: settings.playerLogoSpeed ?? 1,
         logoSize: settings.playerLogoSize || 'md',
@@ -643,7 +643,7 @@ class EilinSilentSyncWorker(
           playerBrand: {
             watermarkLogoUrl:
               makeAbs(origin, settings.logoUrl) ||
-              `${origin}/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png`,
+              `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
             showWatermark: settings.showPlayerWatermark,
             watermarkPosition: settings.watermarkPosition,
             logoEffect: settings.playerLogoEffect || 'cinema-pulse',

@@ -154,7 +154,8 @@ service cloud.firestore {
       return data.keys().hasAll(['siteName', 'updatedAt'])
         && data.keys().hasOnly([
           'siteName', 'tagline', 'logoUrl', 'introEnabled', 'introDurationMs',
-          'introSubtitle', 'introEffect', 'heroRotateMs', 'autoPlayNextEpisode',
+          'introSubtitle', 'introEffect', 'introTextEffect', 'introVideoUrl',
+          'heroRotateMs', 'autoPlayNextEpisode',
           'showPlayerWatermark', 'watermarkPosition', 'playerLogoEffect',
           'playerLogoSpeed', 'playerLogoSize', 'playerLogoOpacity',
           'playerLogoFrame', 'logoText', 'syncIntervalMinutes',
@@ -169,6 +170,8 @@ service cloud.firestore {
         && (!('introDurationMs' in data) || (data.introDurationMs is number && data.introDurationMs >= 1600 && data.introDurationMs <= 8000))
         && (!('introSubtitle' in data) || (data.introSubtitle is string && data.introSubtitle.size() <= 140))
         && (!('introEffect' in data) || (data.introEffect is string && data.introEffect.size() <= 64))
+        && (!('introTextEffect' in data) || (data.introTextEffect is string && data.introTextEffect.size() <= 64))
+        && (!('introVideoUrl' in data) || isOptionalAssetOrHttpUrl(data.introVideoUrl, 600))
         && (!('heroRotateMs' in data) || (data.heroRotateMs is number && data.heroRotateMs >= 3000 && data.heroRotateMs <= 20000))
         && (!('autoPlayNextEpisode' in data) || data.autoPlayNextEpisode is bool)
         && (!('showPlayerWatermark' in data) || data.showPlayerWatermark is bool)

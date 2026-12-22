@@ -17,9 +17,11 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Play,
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Server,
@@ -41,6 +43,7 @@ import type {
   ExternalSourceConfig,
   ExternalSourceSection,
   IntroEffect,
+  IntroTextEffect,
   LogoTextConfig,
   LogoTextEffectId,
   MediaItem,
@@ -53,9 +56,10 @@ import type {
   WatermarkPosition,
 } from '../types.ts';
 import {ApiDocsView} from './ApiDocsView.tsx';
+import {CinematicIntro} from './CinematicIntro.tsx';
 import {DatabaseAutomationTab} from './DatabaseAutomationTab.tsx';
 import {PlayerWatermark} from './PlayerWatermark.tsx';
-import {EILIN_LOGO_URL} from '../lib/branding.ts';
+import {DEFAULT_INTRO_VIDEO_URL, EILIN_LOGO_URL} from '../lib/branding.ts';
 import {auth, signInWithGoogle, signOutAccount} from '../lib/firebase.ts';
 import {
   ADMIN_EMAIL,
@@ -179,6 +183,7 @@ export function AdminDashboard({
   const [savingSettings, setSavingSettings] = useState(false);
   const [effectCategoryFilter, setEffectCategoryFilter] = useState<'all' | LogoEffectCategory>('all');
   const [effectSearch, setEffectSearch] = useState('');
+  const [previewIntroOpen, setPreviewIntroOpen] = useState(false);
 
   // Curated Pin Form
   const [curatedTitle, setCuratedTitle] = useState('');
@@ -1656,9 +1661,93 @@ export function AdminDashboard({
                           className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-sm text-white"
                         />
                       </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs text-zinc-400 flex items-center justify-between gap-2">
+                          <span>رابط فيديو الانترو التركي (MP4 بدون كلمات)</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>الافتراضي</span>
+                          </button>
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={settingsDraft.introVideoUrl ?? DEFAULT_INTRO_VIDEO_URL}
+                          onChange={(e) =>
+                            setSettingsDraft({...settingsDraft, introVideoUrl: e.target.value})
+                          }
+                          placeholder={DEFAULT_INTRO_VIDEO_URL}
+                          className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white font-mono"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs text-zinc-400">
+                            تأثير ظهور الكلمات في الانترو (10 تأثيرات إبداعية)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewIntroOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600/20 border border-red-500/40 text-[11px] font-bold text-rose-200 hover:bg-red-600/35 transition cursor-pointer"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>معاينة الانترو الآن</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-2 gap-2">
+                          {(
+                            [
+                              {id: 'word-cascade', label: 'تتابع سينمائي للكلمات'},
+                              {id: 'typewriter-cinema', label: 'آلة كاتبة درامية'},
+                              {id: 'blur-emerge', label: 'بزوغ ضبابي بؤري'},
+                              {id: 'gold-shimmer', label: 'بريق ذهبي وقرمزي'},
+                              {id: 'split-curtain', label: 'انشقاق الستار المسرحي'},
+                              {id: 'neon-pulse', label: 'نبض نيون أحمر'},
+                              {id: 'zoom-impact', label: 'دخول قريب مؤثر'},
+                              {id: 'rise-dramatic', label: 'صعود منظور ثلاثي'},
+                              {id: 'letter-spread', label: 'تمدد الحروف الفاخر'},
+                              {id: 'wave-drift', label: 'انسياب موجي مائل'},
+                            ] as const
+                          ).map((item) => {
+                            const selected =
+                              (settingsDraft.introTextEffect || 'word-cascade') === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft({
+                                    ...settingsDraft,
+                                    introTextEffect: item.id as IntroTextEffect,
+                                  })
+                                }
+                                className={`min-h-[38px] px-3 py-2 rounded-xl border text-right text-[11px] font-semibold transition cursor-pointer flex items-center justify-between gap-2 ${
+                                  selected
+                                    ? 'bg-red-600/25 border-red-500 text-white shadow-[0_0_16px_rgba(229,9,20,0.3)]'
+                                    : 'bg-[#050304] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
+                                }`}
+                              >
+                                <span className="truncate">{item.label}</span>
+                                {selected && <Check className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1.5">
-                          <label className="text-xs text-zinc-400">تأثير الانترو</label>
+                          <label className="text-xs text-zinc-400">حركة الأيقونة</label>
                           <select
                             value={settingsDraft.introEffect || 'crimson-burst'}
                             onChange={(e) =>
@@ -3121,6 +3210,19 @@ export function AdminDashboard({
           )
         )}
       </div>
+
+      {previewIntroOpen && settingsDraft && (
+        <CinematicIntro
+          durationMs={settingsDraft.introDurationMs || 4200}
+          siteName={settingsDraft.siteName || 'ايلين'}
+          subtitle={settingsDraft.introSubtitle || 'عالم الدراما التركية'}
+          logoUrl={settingsDraft.logoUrl || EILIN_LOGO_URL}
+          effect={settingsDraft.introEffect || 'crimson-burst'}
+          textEffect={settingsDraft.introTextEffect || 'word-cascade'}
+          videoUrl={settingsDraft.introVideoUrl || DEFAULT_INTRO_VIDEO_URL}
+          onComplete={() => setPreviewIntroOpen(false)}
+        />
+      )}
     </div>
   );
 }

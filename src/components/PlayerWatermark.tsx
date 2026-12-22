@@ -19,13 +19,15 @@ interface PlayerWatermarkProps {
   frame?: PlayerLogoFrame;
   logoText?: LogoTextConfig;
   previewMode?: boolean;
+  insideVideoFrame?: boolean;
+  frameWidth?: number;
 }
 
 const SIZE_CLASSES: Record<PlayerLogoSize, string> = {
-  sm: 'w-[clamp(30px,5.2vw,44px)]',
-  md: 'w-[clamp(38px,6.5vw,58px)]',
-  lg: 'w-[clamp(48px,8vw,74px)]',
-  xl: 'w-[clamp(58px,9.5vw,92px)]',
+  sm: 'w-[clamp(28px,5.2vw,44px)]',
+  md: 'w-[clamp(36px,6.5vw,58px)]',
+  lg: 'w-[clamp(44px,8vw,74px)]',
+  xl: 'w-[clamp(52px,9.5vw,92px)]',
 };
 
 const PREVIEW_SIZE_CLASSES: Record<PlayerLogoSize, string> = {
@@ -34,6 +36,19 @@ const PREVIEW_SIZE_CLASSES: Record<PlayerLogoSize, string> = {
   lg: 'w-16',
   xl: 'w-20',
 };
+
+const FRAME_SIZE_CONFIG: Record<PlayerLogoSize, {ratio: number; min: number; max: number}> = {
+  sm: {ratio: 0.068, min: 26, max: 46},
+  md: {ratio: 0.086, min: 32, max: 60},
+  lg: {ratio: 0.105, min: 38, max: 76},
+  xl: {ratio: 0.126, min: 44, max: 92},
+};
+
+function computeFrameLogoWidth(size: PlayerLogoSize, frameWidth?: number): number | undefined {
+  if (!frameWidth || !Number.isFinite(frameWidth) || frameWidth <= 0) return undefined;
+  const cfg = FRAME_SIZE_CONFIG[size] || FRAME_SIZE_CONFIG.md;
+  return Math.round(Math.max(cfg.min, Math.min(cfg.max, frameWidth * cfg.ratio)));
+}
 
 const POSITION_CLASSES: Record<WatermarkPosition, string> = {
   'top-right':
@@ -44,6 +59,14 @@ const POSITION_CLASSES: Record<WatermarkPosition, string> = {
     'bottom-[max(4.4rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] sm:bottom-[max(4.8rem,env(safe-area-inset-bottom))] sm:right-[max(1rem,env(safe-area-inset-right))]',
   'bottom-left':
     'bottom-[max(4.4rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] sm:bottom-[max(4.8rem,env(safe-area-inset-bottom))] sm:left-[max(1rem,env(safe-area-inset-left))]',
+};
+
+// Strictly pinned to the actual rendered video picture edges (never floats into empty letterbox/pillarbox bars)
+const VIDEO_FRAME_POSITION_CLASSES: Record<WatermarkPosition, string> = {
+  'top-right': 'top-[clamp(8px,3.2%,22px)] right-[clamp(8px,2.4%,24px)]',
+  'top-left': 'top-[clamp(8px,3.2%,22px)] left-[clamp(8px,2.4%,24px)]',
+  'bottom-right': 'bottom-[clamp(48px,11%,68px)] right-[clamp(8px,2.4%,24px)]',
+  'bottom-left': 'bottom-[clamp(48px,11%,68px)] left-[clamp(8px,2.4%,24px)]',
 };
 
 const FRAME_CLASSES: Record<PlayerLogoFrame, string> = {
@@ -87,6 +110,8 @@ export function PlayerWatermark({
   frame = 'rounded',
   logoText,
   previewMode = false,
+  insideVideoFrame = false,
+  frameWidth,
 }: PlayerWatermarkProps) {
   const [resolvedSrc, setResolvedSrc] = useState(logoUrl || EILIN_LOGO_URL);
   const [textOpen, setTextOpen] = useState(false);
@@ -142,6 +167,7 @@ export function PlayerWatermark({
   const fx = getPlayerLogoEffect(effectId);
   const imgAnimStyle = buildLogoImgAnimStyle(fx, speed);
   const safeOpacity = Math.max(0.25, Math.min(1, Number.isFinite(opacity) ? opacity : 0.95));
+  const computedPxWidth = insideVideoFrame ? computeFrameLogoWidth(size, frameWidth) : undefined;
 
   const textPos = logoText?.position || 'left';
   const textEffect = logoText?.effect || 'slide-left';
@@ -217,7 +243,9 @@ export function PlayerWatermark({
       className={
         previewMode
           ? 'pointer-events-none select-none inline-flex items-center justify-center'
-          : `pointer-events-none select-none absolute z-40 animate-player-bug ${POSITION_CLASSES[position]}`
+          : `pointer-events-none select-none absolute z-20 animate-player-bug ${
+              insideVideoFrame ? VIDEO_FRAME_POSITION_CLASSES[position] : POSITION_CLASSES[position]
+            }`
       }
       style={{opacity: safeOpacity}}
     >
@@ -225,8 +253,13 @@ export function PlayerWatermark({
         {/* LOGO ICON LAYER (z-20 so emerging text physically comes out from BEHIND it) */}
         <div
           className={`relative z-20 shrink-0 ${FRAME_CLASSES[frame]} ${
-            previewMode ? PREVIEW_SIZE_CLASSES[size] : SIZE_CLASSES[size]
+            previewMode
+              ? PREVIEW_SIZE_CLASSES[size]
+              : computedPxWidth
+                ? ''
+                : SIZE_CLASSES[size]
           } aspect-square`}
+          style={computedPxWidth ? {width: `${computedPxWidth}px`, height: `${computedPxWidth}px`} : undefined}
         >
           {/* Decorative Effect Rings */}
           {fx.ring === 'pulse-ring' && (

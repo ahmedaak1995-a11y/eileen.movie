@@ -627,6 +627,8 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
     introDurationMs: clampNum(settings.introDurationMs, 1600, 8000),
     introSubtitle: clampStr(settings.introSubtitle, 140),
     introEffect: clampStr(settings.introEffect, 64) || 'crimson-burst',
+    introTextEffect: clampStr(settings.introTextEffect, 64) || 'word-cascade',
+    introVideoUrl: safeAssetOrHttpUrl(settings.introVideoUrl, 600),
     heroRotateMs: clampNum(settings.heroRotateMs, 3000, 20000),
     autoPlayNextEpisode: Boolean(settings.autoPlayNextEpisode),
     showPlayerWatermark: Boolean(settings.showPlayerWatermark),

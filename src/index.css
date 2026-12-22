@@ -898,6 +898,222 @@
   animation: wmLogoTextLetterSpread 1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ============================================================
+   10 Creative Cinematic Intro Text Effects (GPU-composited)
+   ============================================================ */
+@keyframes introTextWordCascade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.9);
+    filter: blur(8px);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.02);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextTypewriter {
+  0% {
+    opacity: 0.4;
+    clip-path: inset(0 0 0 100%);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0%);
+  }
+}
+
+@keyframes introTextBlurEmerge {
+  0% {
+    opacity: 0;
+    transform: scale(1.16);
+    filter: blur(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextGoldShimmer {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+    background-position: 200% center;
+  }
+  35% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    background-position: -100% center;
+  }
+}
+
+@keyframes introTextSplitCurtain {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 50% 0 50%);
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0%);
+    transform: scale(1);
+  }
+}
+
+@keyframes introTextNeonPulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+    text-shadow: 0 0 4px rgba(255, 30, 45, 0.2);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.03);
+    text-shadow: 0 0 24px rgba(255, 30, 45, 0.95), 0 0 48px rgba(229, 9, 20, 0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    text-shadow: 0 0 14px rgba(255, 30, 45, 0.78), 0 0 32px rgba(229, 9, 20, 0.5);
+  }
+}
+
+@keyframes introTextZoomImpact {
+  0% {
+    opacity: 0;
+    transform: scale(1.85) translate3d(0, -8px, 0);
+    filter: blur(10px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.96) translate3d(0, 2px, 0);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextRiseDramatic {
+  0% {
+    opacity: 0;
+    transform: perspective(700px) rotateX(28deg) translate3d(0, 46px, 0);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(700px) rotateX(0deg) translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextLetterSpread {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.42em;
+    transform: scale(0.94);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    letter-spacing: 0.02em;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextWaveDrift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) skewX(-8deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) skewX(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) skewX(0deg);
+  }
+}
+
+.intro-fx-word-cascade {
+  opacity: 0;
+  animation: introTextWordCascade 860ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-typewriter-cinema {
+  animation: introTextTypewriter 1100ms steps(22, end) forwards;
+}
+
+.intro-fx-blur-emerge {
+  opacity: 0;
+  animation: introTextBlurEmerge 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-gold-shimmer {
+  opacity: 0;
+  background-image: linear-gradient(
+    110deg,
+    #ffffff 12%,
+    #ffd79a 36%,
+    #fff6dc 50%,
+    #ff5a65 68%,
+    #ffffff 88%
+  );
+  background-size: 260% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: introTextGoldShimmer 1900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-split-curtain {
+  opacity: 0;
+  animation: introTextSplitCurtain 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-neon-pulse {
+  opacity: 0;
+  animation: introTextNeonPulse 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-zoom-impact {
+  opacity: 0;
+  animation: introTextZoomImpact 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-rise-dramatic {
+  opacity: 0;
+  transform-origin: bottom center;
+  animation: introTextRiseDramatic 980ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-letter-spread {
+  opacity: 0;
+  animation: introTextLetterSpread 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-wave-drift {
+  opacity: 0;
+  animation: introTextWaveDrift 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -928,15 +1144,34 @@
   .wm-flash-burst,
   .wm-text-marquee,
   .wm-text-typewriter,
-  .wm-text-spread {
+  .wm-text-spread,
+  .intro-fx-word-cascade,
+  .intro-fx-typewriter-cinema,
+  .intro-fx-blur-emerge,
+  .intro-fx-gold-shimmer,
+  .intro-fx-split-curtain,
+  .intro-fx-neon-pulse,
+  .intro-fx-zoom-impact,
+  .intro-fx-rise-dramatic,
+  .intro-fx-letter-spread,
+  .intro-fx-wave-drift {
     animation: none !important;
   }
-  .animate-splash-word {
+  .animate-splash-word,
+  .intro-fx-word-cascade,
+  .intro-fx-blur-emerge,
+  .intro-fx-gold-shimmer,
+  .intro-fx-split-curtain,
+  .intro-fx-neon-pulse,
+  .intro-fx-zoom-impact,
+  .intro-fx-rise-dramatic,
+  .intro-fx-letter-spread,
+  .intro-fx-wave-drift {
     opacity: 1 !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
   }
   .btn-cinema-primary::after {
     display: none;
   }
 }
-
-
