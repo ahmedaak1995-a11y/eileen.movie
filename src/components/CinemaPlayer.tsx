@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Rewind,
   SkipForward,
+  Tv,
   Volume2,
   VolumeX,
   X,
@@ -23,6 +24,12 @@ import type {
   WatchServer,
   WatermarkPosition,
 } from '../types.ts';
+import {
+  buildMedia3Payload,
+  getMedia3Bridge,
+  launchNativeMedia3Player,
+  type Media3ProgressEventDetail,
+} from '../lib/media3Bridge.ts';
 import {PlayerWatermark} from './PlayerWatermark.tsx';
 
 interface CinemaPlayerProps {
@@ -262,9 +269,35 @@ export function CinemaPlayer({
   const [forceProxy, setForceProxy] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [hasNativeMedia3, setHasNativeMedia3] = useState(false);
   const [isEmbedFullscreen, setIsEmbedFullscreen] = useState(false);
   const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
   const [isIosDevice] = useState(() => detectIosTouchDevice());
+
+  // Detect native Jetpack Media3 1.11.2 JS Bridge & listen for live playback sync events
+  useEffect(() => {
+    setHasNativeMedia3(Boolean(getMedia3Bridge()));
+    const onMedia3Progress = (e: Event) => {
+      const detail = (e as CustomEvent<Media3ProgressEventDetail>).detail;
+      if (!detail || typeof detail.currentTime !== 'number') return;
+      if (detail.currentTime > 3) {
+        resumePositionRef.current = detail.currentTime;
+      }
+      onProgressRef.current?.(detail.currentTime, detail.duration || 0);
+    };
+    const onMedia3Next = () => {
+      if (hasNextRef.current && onNextEpisodeRef.current) {
+        onNextEpisodeRef.current();
+      }
+    };
+    window.addEventListener('eilin:media3-progress', onMedia3Progress);
+    window.addEventListener('eilin:media3-next', onMedia3Next);
+    return () => {
+      window.removeEventListener('eilin:media3-progress', onMedia3Progress);
+      window.removeEventListener('eilin:media3-next', onMedia3Next);
+    };
+  }, []);
   const [seekHud, setSeekHud] = useState<{
     direction: 'backward' | 'forward';
     seconds: number;
@@ -831,6 +864,10 @@ export function CinemaPlayer({
       setIsPlaying(false);
     });
 
+    art.on('video:volumechange', () => {
+      setIsMuted(Boolean(art.muted || art.volume === 0));
+    });
+
     art.on('video:timeupdate', () => {
       const now = art.currentTime;
       const dur = art.duration || 0;
@@ -986,17 +1023,26 @@ export function CinemaPlayer({
       if (!art) return;
       if (isTextInputFocused()) return;
 
-      // Respond when player has focus, is fullscreen, OR focus sits neutrally on body
+      // Respond to arrow keys ONLY when player container itself has focus or fullscreen is active
+      // (so page-level D-Pad navigation on Watch page stays completely smooth and never gets hijacked!)
       const activeEl = document.activeElement as HTMLElement | null;
-      const playerHasFocus = Boolean(
-        outerRef.current?.contains(activeEl) ||
-          art.fullscreen ||
-          art.fullscreenWeb ||
-          !activeEl ||
-          activeEl === document.body ||
-          activeEl === document.documentElement,
+      const isPlayerFocused = Boolean(
+        outerRef.current?.contains(activeEl) || art.fullscreen || art.fullscreenWeb,
       );
-      if (!playerHasFocus) return;
+      const isNeutralMediaKey =
+        key === 'MediaPlay' ||
+        key === 'MediaPause' ||
+        key === 'MediaPlayPause' ||
+        key === 'MediaFastForward' ||
+        key === 'MediaRewind' ||
+        key === 'MediaTrackNext' ||
+        code === 'MediaPlay' ||
+        code === 'MediaPause' ||
+        code === 'MediaPlayPause' ||
+        code === 'MediaFastForward' ||
+        code === 'MediaRewind' ||
+        code === 'MediaTrackNext';
+      if (!isPlayerFocused && !isNeutralMediaKey) return;
 
       // Ignore modifiers like Ctrl+F / Alt+Arrow
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1329,23 +1375,88 @@ export function CinemaPlayer({
         {isEmbedFullscreen ? (
           <Minimize className="w-4 h-4 text-rose-400" />
         ) : (
-          <Maximize className="w-4 h-4 text-amber-400" />
+          <Maximize className="w-4 h-4 text-rose-300" />
         )}
       </button>
     </div>
   );
 
+  const handleTogglePlayPause = () => {
+    const art = artRef.current;
+    if (!art) return;
+    if (art.playing) {
+      art.pause();
+      showStatusHud('pause', 'إيقاف مؤقت');
+    } else {
+      art.play().catch(() => {});
+      showStatusHud('play', 'تشغيل');
+    }
+  };
+
+  const handleToggleMute = () => {
+    const art = artRef.current;
+    if (!art) return;
+    art.muted = !art.muted;
+    setIsMuted(art.muted);
+    showStatusHud(
+      art.muted ? 'mute' : 'volume',
+      art.muted ? 'كتم الصوت' : `${Math.round(art.volume * 100)}%`,
+      art.muted ? 0 : art.volume,
+    );
+  };
+
+  const handleToggleFullscreen = () => {
+    if (showingIframe) {
+      setIsEmbedFullscreen((v) => !v);
+      return;
+    }
+    const art = artRef.current;
+    if (!art) return;
+    art.fullscreen = !art.fullscreen;
+  };
+
+  const encodeEpisodeIdSafe = (raw: string): string => {
+    try {
+      const bytes = new TextEncoder().encode(raw);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    } catch {
+      return raw;
+    }
+  };
+
+  const handleOpenNativeMedia3 = () => {
+    if (streams.length === 0) return;
+    const payload = buildMedia3Payload({
+      id: encodeEpisodeIdSafe(episodeUrl),
+      title,
+      poster,
+      resumeSeconds: resumePositionRef.current || 0,
+      autoPlayNext,
+      hasNextEpisode,
+      nextEpisodeTitle,
+      logoUrl,
+      watermarkPosition,
+      streams,
+    });
+    artRef.current?.pause();
+    launchNativeMedia3Player(payload);
+  };
+
   return (
-    <div
-      ref={outerRef}
-      tabIndex={0}
-      aria-label={`مشغل الفيديو: ${title}`}
-      className={
-        isEmbedFullscreen
-          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] bg-black overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
-          : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
-      }
-    >
+    <div className="w-full space-y-2.5">
+      <div
+        ref={outerRef}
+        tabIndex={0}
+        data-player-container="true"
+        aria-label={`مشغل الفيديو: ${title}`}
+        className={
+          isEmbedFullscreen
+            ? 'fixed inset-0 z-[120] w-screen h-[100dvh] bg-black overflow-hidden select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
+            : 'relative w-full aspect-video max-h-[74dvh] sm:max-h-[76dvh] lg:max-h-[78dvh] xl:max-h-[82dvh] mx-auto rounded-xl sm:rounded-2xl lg:rounded-3xl overflow-hidden bg-black border border-white/10 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/80'
+        }
+      >
       {/* Artplayer v5.4.0 Mount (LTR so timeline, volume & controls always align cleanly) */}
       <div
         ref={artMountRef}
@@ -1389,8 +1500,8 @@ export function CinemaPlayer({
             />
           )}
           <div className="relative z-10 flex flex-col items-center gap-3.5 text-center px-6">
-            <div className="w-11 h-11 rounded-full border-2 border-rose-500/25 border-t-rose-500 animate-spin" />
-            <p className="text-sm sm:text-base font-bold text-white">جاري تجهيز مشغل ايلين...</p>
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 border-rose-500/25 border-t-rose-500 animate-spin" />
+            <p className="text-sm sm:text-base lg:text-lg font-bold text-white">جاري تجهيز مشغل ايلين...</p>
           </div>
         </div>
       )}
@@ -1398,7 +1509,7 @@ export function CinemaPlayer({
       {/* Error Retry Overlay */}
       {streamError && !isLoading && !showingIframe && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#050304]/95 p-6 text-center">
-          <p className="text-sm sm:text-base font-semibold text-white mb-3 max-w-md">
+          <p className="text-sm sm:text-base lg:text-lg font-semibold text-white mb-4 max-w-md">
             {streamError}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -1410,7 +1521,7 @@ export function CinemaPlayer({
                 setRefreshNonce((n) => n + 1);
                 onRefreshServers?.();
               }}
-              className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-xs sm:text-sm hover:brightness-110 transition-all cursor-pointer shadow-lg"
+              className="tv-focusable inline-flex items-center gap-2 min-h-[44px] sm:min-h-[46px] px-5 sm:px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-xs sm:text-sm hover:brightness-110 transition-all cursor-pointer shadow-lg touch-manipulation"
             >
               <RefreshCw className="w-4 h-4" />
               <span>تحديث البث</span>
@@ -1438,7 +1549,7 @@ export function CinemaPlayer({
                   setAutoNextCountdown(null);
                   onNextEpisode();
                 }}
-                className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.97] cursor-pointer"
+                className="tv-focusable inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] text-white font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.97] cursor-pointer touch-manipulation"
               >
                 <SkipForward className="w-4 h-4" />
                 <span>تشغيل الآن</span>
@@ -1446,12 +1557,109 @@ export function CinemaPlayer({
               <button
                 type="button"
                 onClick={() => setAutoNextCountdown(null)}
-                className="tv-focusable inline-flex items-center gap-1.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-200 font-medium text-sm cursor-pointer"
+                className="tv-focusable inline-flex items-center gap-1.5 min-h-[44px] px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-200 font-medium text-sm cursor-pointer touch-manipulation"
               >
                 <X className="w-4 h-4" />
                 <span>إلغاء</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* Android TV, Tablet & Remote Control Focusable Quick Bar (works with D-Pad & Touch on EVERY device) */}
+      {!isLoading && !streamError && !isEmbedFullscreen && (
+        <div
+          data-tv-row="true"
+          className="flex flex-wrap items-center justify-center sm:justify-between gap-2 sm:gap-2.5 px-2.5 sm:px-3.5 lg:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl bg-[#100608]/95 border border-white/[0.08] shadow-lg"
+        >
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+            {!showingIframe && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => performRelativeSeek(10)}
+                  aria-label="تقديم 10 ثوانٍ"
+                  className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3 sm:px-3.5 lg:px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/25 border border-white/10 text-xs sm:text-sm font-bold text-zinc-100 cursor-pointer transition-colors touch-manipulation"
+                >
+                  <FastForward className="w-4 h-4 text-rose-400" />
+                  <span>+10ث</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTogglePlayPause}
+                  aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                  className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-4 sm:px-5 lg:px-6 py-2 rounded-xl bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] border border-red-400/40 text-xs sm:text-sm font-bold text-white cursor-pointer shadow touch-manipulation"
+                >
+                  {isPlaying ? (
+                    <>
+                      <Pause className="w-4 h-4 fill-current" />
+                      <span>إيقاف</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>تشغيل</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performRelativeSeek(-10)}
+                  aria-label="رجوع 10 ثوانٍ"
+                  className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3 sm:px-3.5 lg:px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/25 border border-white/10 text-xs sm:text-sm font-bold text-zinc-100 cursor-pointer transition-colors touch-manipulation"
+                >
+                  <Rewind className="w-4 h-4 text-rose-400" />
+                  <span>-10ث</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+                  className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3 sm:px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs sm:text-sm font-bold text-zinc-100 cursor-pointer transition-colors touch-manipulation"
+                >
+                  {isMuted ? (
+                    <VolumeX className="w-4 h-4 text-zinc-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-rose-400" />
+                  )}
+                  <span className="hidden sm:inline">{isMuted ? 'مكتوم' : 'الصوت'}</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              aria-label="ملء الشاشة"
+              className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3 sm:px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs sm:text-sm font-bold text-zinc-100 cursor-pointer transition-colors touch-manipulation"
+            >
+              <Maximize className="w-4 h-4 text-rose-300" />
+              <span>ملء الشاشة</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+            {hasNativeMedia3 && streams.some((s) => s.mode === 'hls' || s.mode === 'mp4') && (
+              <button
+                type="button"
+                onClick={handleOpenNativeMedia3}
+                className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3.5 sm:px-4 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/45 text-xs sm:text-sm font-bold text-rose-200 cursor-pointer transition-colors touch-manipulation"
+              >
+                <Tv className="w-4 h-4" />
+                <span>تشغيل بـ Media3 TV</span>
+              </button>
+            )}
+            {hasNextEpisode && onNextEpisode && (
+              <button
+                type="button"
+                onClick={onNextEpisode}
+                className="tv-focusable inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[44px] lg:min-h-[46px] px-3.5 sm:px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-red-600/25 border border-white/10 text-xs sm:text-sm font-bold text-white cursor-pointer transition-colors touch-manipulation"
+              >
+                <SkipForward className="w-4 h-4 text-rose-400" />
+                <span>الحلقة التالية</span>
+              </button>
+            )}
           </div>
         </div>
       )}

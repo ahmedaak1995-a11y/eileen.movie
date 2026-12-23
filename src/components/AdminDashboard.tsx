@@ -89,6 +89,7 @@ import {
 } from '../lib/cloudStore.ts';
 import {
   EFFECT_CATEGORY_LABELS,
+  INTRO_TEXT_EFFECTS,
   LOGO_TEXT_EFFECTS,
   PLAYER_LOGO_EFFECTS,
   type LogoEffectCategory,
@@ -264,6 +265,7 @@ export function AdminDashboard({
 
   // Real Firestore Database & Automation Engine State
   const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [automationJobs, setAutomationJobs] = useState<AutomationJobStatus[]>([]);
   const [automationLogs, setAutomationLogs] = useState<AutomationLogEntry[]>([]);
   const [cloudLogs, setCloudLogs] = useState<AutomationLogEntry[]>([]);
@@ -434,10 +436,14 @@ export function AdminDashboard({
       return;
     }
     const unsubs: Array<() => void> = [];
-    const safeErr = () => {};
+    const safeErr = (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'تعذر الاتصال بقاعدة بيانات Firestore';
+      setCloudSyncError(msg);
+    };
 
     unsubs.push(
       subscribeSiteConfig((cfg) => {
+        setCloudSyncError(null);
         cloudSnapshotRef.current.settings = cfg;
         setCloudCounts((prev) => ({...prev, hasSiteConfig: true}));
       }, safeErr),
@@ -755,8 +761,12 @@ export function AdminDashboard({
   };
 
   const handleSaveSettings = async (override?: SiteSettings) => {
-    const payload = override || settingsDraft;
-    if (!payload) return;
+    const basePayload = override || settingsDraft;
+    if (!basePayload) return;
+    const payload: SiteSettings = {
+      ...basePayload,
+      configUpdatedAt: Date.now(),
+    };
     setSavingSettings(true);
     try {
       const res = await fetch('/api/admin/settings', {
@@ -767,15 +777,28 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
-        setSettingsDraft(data.settings);
+        const savedSettings: SiteSettings = data.settings;
+        setSettingsDraft(savedSettings);
         setDashboard((prev) =>
-          prev ? {...prev, snapshot: {...prev.snapshot, settings: data.settings}} : prev,
+          prev ? {...prev, snapshot: {...prev.snapshot, settings: savedSettings}} : prev,
         );
-        onSettingsUpdated?.(data.settings);
+        onSettingsUpdated?.(savedSettings);
         if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-          void saveSiteConfigInCloud(cloudUser, data.settings).catch(() => {});
+          try {
+            await saveSiteConfigInCloud(cloudUser, savedSettings);
+            setCloudSyncError(null);
+            showToast('ok', 'تم الحفظ والمزامنة الدائمة في قاعدة البيانات وعلى الموقع فوراً');
+          } catch (cloudErr) {
+            const msg = cloudErr instanceof Error ? cloudErr.message : 'فشلت المزامنة السحابية';
+            setCloudSyncError(msg);
+            showToast('err', `تم الحفظ على الخادم، لكن تعذر الحفظ في Firestore: ${msg}`);
+          }
+        } else {
+          showToast(
+            'ok',
+            'تم حفظ الإعدادات على الخادم — اربط حساب Google الإداري للمزامنة الدائمة عبر Firestore',
+          );
         }
-        showToast('ok', 'تم حفظ إعدادات المنصة بنجاح');
       } else {
         showToast('err', data.error || 'فشل حفظ الإعدادات');
       }
@@ -828,20 +851,30 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        let cloudWarn = false;
         if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-          void pinCuratedPickInCloud(cloudUser, {
-            id: curatedUrl.trim(),
-            title: curatedTitle.trim(),
-            url: curatedUrl.trim(),
-            poster: curatedPoster.trim(),
-            type: curatedType,
-            badge: curatedBadge.trim(),
-          }).catch(() => {});
+          try {
+            await pinCuratedPickInCloud(cloudUser, {
+              id: curatedUrl.trim(),
+              title: curatedTitle.trim(),
+              url: curatedUrl.trim(),
+              poster: curatedPoster.trim(),
+              type: curatedType,
+              badge: curatedBadge.trim(),
+            });
+          } catch {
+            cloudWarn = true;
+          }
         }
         setCuratedTitle('');
         setCuratedUrl('');
         setCuratedPoster('');
-        showToast('ok', 'تم تثبيت العمل في المختارات');
+        showToast(
+          cloudWarn ? 'err' : 'ok',
+          cloudWarn
+            ? 'تم التثبيت محلياً لكن تعذرت مزامنته مع Firestore'
+            : 'تم تثبيت العمل في المختارات بشكل دائم',
+        );
         await loadDashboard();
         onCatalogMutated?.();
       } else {
@@ -861,10 +894,18 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      let cloudWarn = false;
       if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-        void removeCuratedPickInCloud(cloudUser, url).catch(() => {});
+        try {
+          await removeCuratedPickInCloud(cloudUser, url);
+        } catch {
+          cloudWarn = true;
+        }
       }
-      showToast('ok', 'تمت الإزالة من المختارات');
+      showToast(
+        cloudWarn ? 'err' : 'ok',
+        cloudWarn ? 'تمت الإزالة محلياً فقط — تعذر الحذف من Firestore' : 'تمت الإزالة من المختارات',
+      );
       await loadDashboard();
       onCatalogMutated?.();
     }
@@ -899,11 +940,23 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      let cloudWarn = false;
       if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-        void setHiddenItemInCloud(cloudUser, url.trim(), hidden).catch(() => {});
+        try {
+          await setHiddenItemInCloud(cloudUser, url.trim(), hidden);
+        } catch {
+          cloudWarn = true;
+        }
       }
       setHideUrlInput('');
-      showToast('ok', hidden ? 'تم إخفاء الرابط من المنصة' : 'تمت إعادة إظهار الرابط');
+      showToast(
+        cloudWarn ? 'err' : 'ok',
+        cloudWarn
+          ? 'تم التحديث محلياً فقط — تعذرت المزامنة مع Firestore'
+          : hidden
+            ? 'تم إخفاء الرابط من المنصة بشكل دائم'
+            : 'تمت إعادة إظهار الرابط بشكل دائم',
+      );
       await loadDashboard();
       onCatalogMutated?.();
     }
@@ -962,8 +1015,13 @@ export function AdminDashboard({
     });
     const data = await res.json();
     if (data.ok) {
+      let cloudWarn = false;
       if (cloudUser && isVerifiedAdminUser(cloudUser) && data.entry) {
-        void saveCustomMediaInCloud(cloudUser, data.entry).catch(() => {});
+        try {
+          await saveCustomMediaInCloud(cloudUser, data.entry);
+        } catch {
+          cloudWarn = true;
+        }
       }
       setCustomTitle('');
       setCustomPoster('');
@@ -971,7 +1029,12 @@ export function AdminDashboard({
       setCustomStory('');
       setCustomCast('');
       setCustomServerUrl('');
-      showToast('ok', 'تمت إضافة العمل الحصري إلى المنصة وواجهة التطبيق');
+      showToast(
+        cloudWarn ? 'err' : 'ok',
+        cloudWarn
+          ? 'تم حفظ العمل محلياً فقط — تعذرت مزامنته مع Firestore'
+          : 'تمت إضافة العمل الحصري إلى المنصة وقاعدة البيانات',
+      );
       await loadDashboard();
       onCatalogMutated?.();
     } else {
@@ -985,10 +1048,18 @@ export function AdminDashboard({
       credentials: 'include',
     });
     if ((await res.json()).ok) {
+      let cloudWarn = false;
       if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-        void deleteCustomMediaInCloud(cloudUser, id).catch(() => {});
+        try {
+          await deleteCustomMediaInCloud(cloudUser, id);
+        } catch {
+          cloudWarn = true;
+        }
       }
-      showToast('ok', 'تم حذف العمل المخصص');
+      showToast(
+        cloudWarn ? 'err' : 'ok',
+        cloudWarn ? 'تم الحذف محلياً فقط — تعذر الحذف من Firestore' : 'تم حذف العمل المخصص بشكل دائم',
+      );
       await loadDashboard();
       onCatalogMutated?.();
     }
@@ -1121,12 +1192,22 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        let cloudWarn = false;
         if (cloudUser && isVerifiedAdminUser(cloudUser) && data.source) {
-          void saveExternalSourceInCloud(cloudUser, data.source).catch(() => {});
+          try {
+            await saveExternalSourceInCloud(cloudUser, data.source);
+          } catch {
+            cloudWarn = true;
+          }
         }
         setInspectedSource(null);
         setSourceInspectUrl('');
-        showToast('ok', 'تم اعتماد المصدر وجلب الأقسام مع منع التكرار');
+        showToast(
+          cloudWarn ? 'err' : 'ok',
+          cloudWarn
+            ? 'تم اعتماد المصدر محلياً فقط — تعذرت مزامنته مع Firestore'
+            : 'تم اعتماد المصدر وجلب الأقسام مع منع التكرار',
+        );
         await loadDashboard();
         onCatalogMutated?.();
       } else {
@@ -1149,10 +1230,22 @@ export function AdminDashboard({
       });
       const data = await res.json();
       if (data.ok) {
+        let cloudWarn = false;
         if (cloudUser && isVerifiedAdminUser(cloudUser) && data.source) {
-          void saveExternalSourceInCloud(cloudUser, data.source).catch(() => {});
+          try {
+            await saveExternalSourceInCloud(cloudUser, data.source);
+          } catch {
+            cloudWarn = true;
+          }
         }
-        showToast('ok', !src.enabled ? 'تم تفعيل المصدر الخارجي' : 'تم إيقاف المصدر الخارجي');
+        showToast(
+          cloudWarn ? 'err' : 'ok',
+          cloudWarn
+            ? 'تم التحديث محلياً فقط — تعذرت مزامنته مع Firestore'
+            : !src.enabled
+              ? 'تم تفعيل المصدر الخارجي'
+              : 'تم إيقاف المصدر الخارجي',
+        );
         await loadDashboard();
         onCatalogMutated?.();
       }
@@ -1168,10 +1261,18 @@ export function AdminDashboard({
         credentials: 'include',
       });
       if ((await res.json()).ok) {
+        let cloudWarn = false;
         if (cloudUser && isVerifiedAdminUser(cloudUser)) {
-          void deleteExternalSourceInCloud(cloudUser, id).catch(() => {});
+          try {
+            await deleteExternalSourceInCloud(cloudUser, id);
+          } catch {
+            cloudWarn = true;
+          }
         }
-        showToast('ok', 'تم حذف المصدر وأقسامه المستوردة');
+        showToast(
+          cloudWarn ? 'err' : 'ok',
+          cloudWarn ? 'تم الحذف محلياً فقط — تعذر الحذف من Firestore' : 'تم حذف المصدر وأقسامه المستوردة',
+        );
         await loadDashboard();
         onCatalogMutated?.();
       }
@@ -1194,10 +1295,20 @@ export function AdminDashboard({
       const data = await res.json();
       if (data.ok) {
         setAndroidDraft(data.androidBridge);
+        let cloudWarn = false;
         if (cloudUser && isVerifiedAdminUser(cloudUser) && data.androidBridge) {
-          void saveAndroidBridgeConfigInCloud(cloudUser, data.androidBridge).catch(() => {});
+          try {
+            await saveAndroidBridgeConfigInCloud(cloudUser, data.androidBridge);
+          } catch {
+            cloudWarn = true;
+          }
         }
-        showToast('ok', 'تم حفظ إعدادات سيرفر الأندرويد الصامت');
+        showToast(
+          cloudWarn ? 'err' : 'ok',
+          cloudWarn
+            ? 'تم الحفظ محلياً فقط — تعذرت مزامنة إعدادات الأندرويد مع Firestore'
+            : 'تم حفظ إعدادات سيرفر الأندرويد الصامت بشكل دائم',
+        );
         await loadDashboard();
       } else {
         showToast('err', data.error || 'تعذر حفظ إعدادات السيرفر');
@@ -1479,6 +1590,48 @@ export function AdminDashboard({
 
       {/* Main Content */}
       <div className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
+        {/* Permanent Database Sync Bar */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border backdrop-blur-md text-xs sm:text-sm ${
+            isCloudAdmin && !cloudSyncError
+              ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-100'
+              : 'bg-[#18070B]/90 border-[#F5D393]/35 text-[#F5D393]'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Database
+              className={`w-4 h-4 shrink-0 ${
+                isCloudAdmin && !cloudSyncError ? 'text-emerald-400' : 'text-[#F5D393]'
+              }`}
+            />
+            <span className="font-semibold leading-[1.35]">
+              {isCloudAdmin && !cloudSyncError
+                ? 'المزامنة الدائمة مفعّلة — أي تعديل يُحفظ مباشرة في قاعدة البيانات وعلى الموقع فوراً'
+                : cloudSyncError
+                  ? `تنبيه مزامنة Firestore: ${cloudSyncError}`
+                  : 'الحفظ حالياً على الخادم المحلي فقط — اربط حساب الإدارة السحابي للحفظ الدائم في Firestore'}
+            </span>
+          </div>
+          {!isCloudAdmin ? (
+            <button
+              type="button"
+              onClick={() => void handleSignInGoogleCloud()}
+              className="btn-crimson-primary px-3.5 py-1.5 rounded-xl text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              ربط قاعدة البيانات الآن
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handlePushLocalToFirestore()}
+              disabled={syncingDb}
+              className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              {syncingDb ? 'جاري المزامنة...' : 'رفع ومزامنة الكل'}
+            </button>
+          )}
+        </div>
+
         {toast && (
           <div
             className={`p-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 ${
@@ -1745,10 +1898,10 @@ export function AdminDashboard({
                         </p>
                       </div>
 
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-xs text-zinc-400">
-                            تأثير ظهور الكلمات في الانترو (10 تأثيرات إبداعية)
+                          <label className="text-xs text-[#F5D393] font-semibold">
+                            تأثير ظهور النص الترحيبي ({INTRO_TEXT_EFFECTS.length} تأثيراً إبداعياً)
                           </label>
                           <button
                             type="button"
@@ -1759,21 +1912,8 @@ export function AdminDashboard({
                             <span>معاينة الانترو الآن</span>
                           </button>
                         </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-2 gap-2">
-                          {(
-                            [
-                              {id: 'word-cascade', label: 'تتابع سينمائي للكلمات'},
-                              {id: 'typewriter-cinema', label: 'آلة كاتبة درامية'},
-                              {id: 'blur-emerge', label: 'بزوغ ضبابي بؤري'},
-                              {id: 'gold-shimmer', label: 'بريق ذهبي وقرمزي'},
-                              {id: 'split-curtain', label: 'انشقاق الستار المسرحي'},
-                              {id: 'neon-pulse', label: 'نبض نيون أحمر'},
-                              {id: 'zoom-impact', label: 'دخول قريب مؤثر'},
-                              {id: 'rise-dramatic', label: 'صعود منظور ثلاثي'},
-                              {id: 'letter-spread', label: 'تمدد الحروف الفاخر'},
-                              {id: 'wave-drift', label: 'انسياب موجي مائل'},
-                            ] as const
-                          ).map((item) => {
+                        <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto pl-1">
+                          {INTRO_TEXT_EFFECTS.map((item) => {
                             const selected =
                               (settingsDraft.introTextEffect || 'word-cascade') === item.id;
                             return (
@@ -1792,11 +1932,85 @@ export function AdminDashboard({
                                     : 'bg-[#050304] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
                                 }`}
                               >
-                                <span className="truncate">{item.label}</span>
+                                <span className="truncate">{item.name}</span>
                                 {selected && <Check className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
                               </button>
                             );
                           })}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/[0.06]">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">تأثير اسم المنصة</label>
+                            <select
+                              value={settingsDraft.introTitleEffect || 'gold-shimmer'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  introTitleEffect: e.target.value as IntroTextEffect,
+                                })
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              {INTRO_TEXT_EFFECTS.map((ef) => (
+                                <option key={ef.id} value={ef.id}>
+                                  {ef.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">حجم نصوص الانترو</label>
+                            <select
+                              value={settingsDraft.introTextSize || 'md'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  introTextSize: e.target.value as 'sm' | 'md' | 'lg',
+                                })
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="sm">صغير أنيق</option>
+                              <option value="md">متوسط متوازن</option>
+                              <option value="lg">كبير سينمائي</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">لون توهج الانترو</label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="color"
+                                value={settingsDraft.introGlowColor || '#FF1E2D'}
+                                onChange={(e) =>
+                                  setSettingsDraft({
+                                    ...settingsDraft,
+                                    introGlowColor: e.target.value,
+                                  })
+                                }
+                                className="w-10 h-[38px] rounded-xl bg-[#050304] border border-white/10 p-0.5 cursor-pointer shrink-0"
+                              />
+                              <div className="flex flex-wrap gap-1">
+                                {['#FF1E2D', '#F5D393', '#FFFFFF', '#38BDF8'].map((hex) => (
+                                  <button
+                                    key={hex}
+                                    type="button"
+                                    aria-label={`اختيار اللون ${hex}`}
+                                    onClick={() =>
+                                      setSettingsDraft({...settingsDraft, introGlowColor: hex})
+                                    }
+                                    className={`w-5 h-5 rounded-full border cursor-pointer ${
+                                      (settingsDraft.introGlowColor || '#FF1E2D').toLowerCase() ===
+                                      hex.toLowerCase()
+                                        ? 'border-white scale-110'
+                                        : 'border-white/25'
+                                    }`}
+                                    style={{backgroundColor: hex}}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
 
@@ -1841,6 +2055,22 @@ export function AdminDashboard({
                       </div>
                       <label className="flex items-center justify-between pt-1 cursor-pointer">
                         <span className="text-xs sm:text-sm text-zinc-200">
+                          إظهار إطار شريط السينما (Filmstrip) داخل الانترو
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={settingsDraft.introShowFilmstrip ?? true}
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...settingsDraft,
+                              introShowFilmstrip: e.target.checked,
+                            })
+                          }
+                          className="w-5 h-5 accent-rose-600 cursor-pointer"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between pt-1 cursor-pointer">
+                        <span className="text-xs sm:text-sm text-zinc-200">
                           تفعيل الانترو السينمائي عند التشغيل
                         </span>
                         <input
@@ -1872,7 +2102,7 @@ export function AdminDashboard({
                           speed={settingsDraft.playerLogoSpeed ?? 1}
                           size={settingsDraft.playerLogoSize || 'md'}
                           opacity={settingsDraft.playerLogoOpacity ?? 0.95}
-                          frame={settingsDraft.playerLogoFrame || 'rounded'}
+                          frame={settingsDraft.playerLogoFrame || 'crimson'}
                           logoText={settingsDraft.logoText}
                         />
                       </div>
@@ -2140,6 +2370,81 @@ export function AdminDashboard({
                               onChange={(e) => patchLt({textColor: e.target.value})}
                               className="w-full h-[40px] rounded-xl bg-[#050304] border border-white/10 p-1 cursor-pointer"
                             />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-2 border-t border-white/[0.06]">
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">لون توهج النص</label>
+                            <input
+                              type="color"
+                              value={lt.glowColor || '#FF1E2D'}
+                              onChange={(e) => patchLt({glowColor: e.target.value})}
+                              className="w-full h-[38px] rounded-xl bg-[#050304] border border-white/10 p-1 cursor-pointer"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">
+                              السرعة: <span className="font-mono-nums text-rose-300 font-bold">{lt.animationSpeed ?? 1}x</span>
+                            </label>
+                            <input
+                              type="range"
+                              min={0.5}
+                              max={2.5}
+                              step={0.1}
+                              value={lt.animationSpeed ?? 1}
+                              onChange={(e) => patchLt({animationSpeed: Number(e.target.value)})}
+                              className="w-full accent-rose-600 mt-2"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">تباعد الأحرف</label>
+                            <select
+                              value={lt.letterSpacing || 'normal'}
+                              onChange={(e) =>
+                                patchLt({
+                                  letterSpacing: e.target.value as LogoTextConfig['letterSpacing'],
+                                })
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="normal">عادي</option>
+                              <option value="wide">واسع</option>
+                              <option value="wider">عريض فخم</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">سُمك الخط</label>
+                            <select
+                              value={lt.fontWeight || 'bold'}
+                              onChange={(e) =>
+                                patchLt({
+                                  fontWeight: e.target.value as LogoTextConfig['fontWeight'],
+                                })
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="semibold">شبه عريض</option>
+                              <option value="bold">عريض</option>
+                              <option value="black">فائق السُمك</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-xs text-zinc-400">إطار شريط النص</label>
+                            <select
+                              value={lt.borderStyle || 'subtle'}
+                              onChange={(e) =>
+                                patchLt({
+                                  borderStyle: e.target.value as LogoTextConfig['borderStyle'],
+                                })
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                            >
+                              <option value="none">بدون إطار</option>
+                              <option value="subtle">ناعم زجاجي</option>
+                              <option value="crimson">إطار قرمزي متوهج</option>
+                              <option value="gold">إطار ذهبي ملكي</option>
+                            </select>
                           </div>
                         </div>
 
@@ -3167,8 +3472,28 @@ export function AdminDashboard({
                     <h2 className="text-sm sm:text-base font-bold text-white">
                       ملفات ربط الأندرويد الجاهزة والمحدثة تلقائياً
                     </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {[
+                        {
+                          title: 'EilinMedia3PlayerActivity.kt',
+                          desc: 'مشغل Jetpack Media3 1.11.2 الأصلي (ExoPlayer + MediaSession + ريموت TV كامل)',
+                          href: `${origin}/api/android/sdk/EilinMedia3PlayerActivity.kt?download=1`,
+                        },
+                        {
+                          title: 'EilinTvMainActivity.kt',
+                          desc: 'واجهة Android TV / TV Box مع جسر EilinMedia3Bridge وربط الريموت الكامل',
+                          href: `${origin}/api/android/sdk/EilinTvMainActivity.kt?download=1`,
+                        },
+                        {
+                          title: 'build-media3-deps.gradle.kts',
+                          desc: 'اعتمادات Gradle لأحدث نسخة رسمية من Jetpack Media3 1.11.2',
+                          href: `${origin}/api/android/sdk/build-media3-deps.gradle.kts?download=1`,
+                        },
+                        {
+                          title: 'AndroidManifest-TV-snippet.xml',
+                          desc: 'إعدادات Leanback TV و TV Box والتشغيل التلقائي بالريموت',
+                          href: `${origin}/api/android/sdk/AndroidManifest-TV-snippet.xml?download=1`,
+                        },
                         {
                           title: 'EilinSilentSyncWorker.kt',
                           desc: 'مزامنة خلفية + مستمع SSE لحظي بمفتاح X-API-Key',
@@ -3181,7 +3506,7 @@ export function AdminDashboard({
                         },
                         {
                           title: 'eilin-android-config.json',
-                          desc: 'إعدادات السيرفر، الشعارات، والمشغل بصيغة JSON',
+                          desc: 'إعدادات السيرفر، الشعارات، وإصدار Media3 1.11.2 بصيغة JSON',
                           href: `${origin}/api/android/sdk/eilin-android-config.json?download=1`,
                         },
                       ].map((f) => (
@@ -3189,7 +3514,7 @@ export function AdminDashboard({
                           key={f.title}
                           href={f.href}
                           download={f.title}
-                          className="p-4 rounded-xl bg-[#050304] border border-white/[0.08] hover:border-rose-500/55 transition-all flex items-center justify-between gap-3"
+                          className="tv-focusable p-4 rounded-xl bg-[#050304] border border-white/[0.08] hover:border-rose-500/55 transition-all flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0">
                             <p dir="ltr" className="text-xs sm:text-sm font-bold text-rose-300 truncate">
@@ -3274,6 +3599,10 @@ export function AdminDashboard({
           logoUrl={settingsDraft.logoUrl || EILIN_LOGO_URL}
           effect={settingsDraft.introEffect || 'crimson-burst'}
           textEffect={settingsDraft.introTextEffect || 'word-cascade'}
+          titleEffect={settingsDraft.introTitleEffect || 'gold-shimmer'}
+          glowColor={settingsDraft.introGlowColor || '#FF1E2D'}
+          textSize={settingsDraft.introTextSize || 'md'}
+          showFilmstrip={settingsDraft.introShowFilmstrip ?? true}
           videoUrl={settingsDraft.introVideoUrl || DEFAULT_INTRO_VIDEO_URL}
           onComplete={() => setPreviewIntroOpen(false)}
         />

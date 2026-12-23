@@ -45,14 +45,14 @@ export function renderSdkTemplate(
       },
       player: {
         embedUrlTemplate: `${origin}/?embed=1&id={id}`,
-        watermarkLogoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000a114821089089d9237c36560_37d14d80.png`,
         supportsHls: true,
         supportsMp4: true,
         supportsAdFreeEmbed: true,
       },
       assets: {
-        logoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
-        watermarkLogoUrl: `${origin}/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg`,
+        logoUrl: `${origin}/assets/aistudio/file_00000000a114821089089d9237c36560_37d14d80.png`,
+        watermarkLogoUrl: `${origin}/assets/aistudio/file_00000000a114821089089d9237c36560_37d14d80.png`,
         icon512Url: `${origin}/assets/eilin-icon-512.png`,
         icon192Url: `${origin}/assets/eilin-icon-192.png`,
         faviconUrl: `${origin}/favicon.ico`,
@@ -921,13 +921,21 @@ public final class EilinAPIClient {
 - \`GET ${origin}/api/android/silent-sync?since={revision}\` — يرجع \`changed: false\` عند عدم وجود تحديثات، أو يرسل الكتالوج الكامل (مع \`customSections\` الخالية من التكرار والشعارات) فور تغير المحتوى.
 - \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت (أضف \`?includeData=1\` لاستلام البيانات مباشرة داخل الحدث).
 - \`GET ${origin}/api/android/stream-bundle/{id}\` — يجلب تفاصيل الحلقة + كافة سيرفرات البث وترويسات التشغيل في طلب واحد.
-- ملفات الأندرويد الجاهزة: \`EilinSilentSyncWorker.kt\` (يدعم المزامنة بالخلفية + الاستماع اللحظي \`startRealtimeListener\`) و \`eilin-android-config.json\`.
+- ملفات الأندرويد الجاهزة:
+  - \`EilinMedia3PlayerActivity.kt\` (مشغل **Jetpack Media3 1.11.2** الأصلي مع ExoPlayer + MediaSession + ريموت Android TV كامل): \`${origin}/api/android/sdk/EilinMedia3PlayerActivity.kt\`
+  - \`EilinTvMainActivity.kt\` (واجهة Android TV / TV Box مع جسر \`window.EilinMedia3Bridge\`): \`${origin}/api/android/sdk/EilinTvMainActivity.kt\`
+  - \`build-media3-deps.gradle.kts\` (اعتمادات Gradle لـ Media3 1.11.2): \`${origin}/api/android/sdk/build-media3-deps.gradle.kts\`
+  - \`AndroidManifest-TV-snippet.xml\` (تهيئة Leanback TV و TV Box): \`${origin}/api/android/sdk/AndroidManifest-TV-snippet.xml\`
+  - \`EilinSilentSyncWorker.kt\` (مزامنة بالخلفية + مستمع لحظي \`startRealtimeListener\`): \`${origin}/api/android/sdk/EilinSilentSyncWorker.kt\`
+  - \`eilin-android-config.json\`: \`${origin}/api/android/sdk/eilin-android-config.json\`
 
 ## 5. ملفات الربط الجاهزة للتحميل (v3.0.0)
 - ملف الإعدادات والروابط الشامل JSON: \`${baseUrl}/sdk/eilin-app-config.json\`
 - TypeScript / React Native: \`${baseUrl}/sdk/eilin-client.ts\`
 - Flutter / Dart: \`${baseUrl}/sdk/eilin_api_client.dart\`
 - Android / Android TV (Kotlin): \`${baseUrl}/sdk/EilinApiClient.kt\`
+- Android Jetpack Media3 1.11.2 Player: \`${origin}/api/android/sdk/EilinMedia3PlayerActivity.kt\`
+- Android TV Host + JS Bridge: \`${origin}/api/android/sdk/EilinTvMainActivity.kt\`
 - Android WorkManager Silent Sync Worker: \`${origin}/api/android/sdk/EilinSilentSyncWorker.kt\`
 - iOS / tvOS (Swift): \`${baseUrl}/sdk/EilinAPIClient.swift\`
 `,

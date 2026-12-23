@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Clock,
   Cloud,
   Download,
   ExternalLink,
@@ -26,6 +27,7 @@ import {
   Smartphone,
   Tv,
   User as UserIcon,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -34,6 +36,7 @@ import {
   EILIN_LOGO_URL,
 } from './lib/branding.ts';
 import {
+  extractConfigTimestampMs,
   normalizeSiteSettings,
   readCachedCatalog,
   readCachedSiteConfig,
@@ -94,6 +97,10 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   introSubtitle: 'عالم الدراما التركية',
   introEffect: 'crimson-burst',
   introTextEffect: 'word-cascade',
+  introTitleEffect: 'gold-shimmer',
+  introGlowColor: '#FF1E2D',
+  introTextSize: 'md',
+  introShowFilmstrip: true,
   introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
@@ -103,7 +110,7 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   playerLogoSpeed: 1,
   playerLogoSize: 'md',
   playerLogoOpacity: 0.95,
-  playerLogoFrame: 'rounded',
+  playerLogoFrame: 'crimson',
   logoText: {
     enabled: false,
     text: 'ايلين',
@@ -115,12 +122,18 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
     textColor: '#FFFFFF',
     bgStyle: 'glass',
     fontSize: 'sm',
+    glowColor: '#FF1E2D',
+    animationSpeed: 1,
+    letterSpacing: 'normal',
+    fontWeight: 'bold',
+    borderStyle: 'crimson',
   },
   syncIntervalMinutes: 1,
   disabledServers: [],
   serverOrder: [],
   externalAppBanner: 'متصل بمنصة ايلين عبر API v2 الموحد',
   appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
+  configUpdatedAt: 0,
 };
 
 function isEileenAdminPath(): boolean {
@@ -194,15 +207,20 @@ export default function App() {
 
   const [seriesDetail, setSeriesDetail] = useState<SeriesDetail | null>(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
+  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number | 'all'>(1);
 
   const [watchDetail, setWatchDetail] = useState<WatchDetail | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
 
-  // Hero carousel & scroll parallax state
+  // Hero carousel, scroll parallax & live TV status clock
   const [heroIdx, setHeroIdx] = useState(0);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [parallaxY, setParallaxY] = useState(0);
+  const [tvClock, setTvClock] = useState<string>(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
 
   // Search overlay
   const [searchOpen, setSearchOpen] = useState(false);
@@ -286,20 +304,44 @@ export default function App() {
 
   const fetchSiteConfig = useCallback(async () => {
     try {
-      const res = await fetch('/api/site-config');
+      const res = await fetch('/api/site-config', {cache: 'no-store'});
       if (!res.ok) return;
       const data = await res.json();
       if (data?.settings) {
-        const normalized = normalizeSiteSettings(data.settings, DEFAULT_SITE_SETTINGS);
-        setSiteSettings(normalized);
-        writeCachedSiteConfig(normalized);
-        if (!normalized.introEnabled) {
-          setIntroDone(true);
-        }
+        const remoteTs =
+          typeof data.updatedAt === 'number'
+            ? data.updatedAt
+            : extractConfigTimestampMs(data.settings);
+        const stamped: Partial<SiteSettings> = {
+          ...data.settings,
+          ...(remoteTs ? {configUpdatedAt: remoteTs} : {}),
+        };
+        setSiteSettings((prev) => {
+          const prevTs = extractConfigTimestampMs(prev);
+          if (prevTs > 0 && remoteTs > 0 && remoteTs < prevTs) {
+            return prev;
+          }
+          const normalized = normalizeSiteSettings(stamped, prev);
+          writeCachedSiteConfig(normalized);
+          if (!normalized.introEnabled) setIntroDone(true);
+          return normalized;
+        });
       }
     } catch {
       // Keep default site settings gracefully
     }
+  }, []);
+
+  // Live HH:MM clock for Android TV / Google TV 10-foot status bar
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      setTvClock(
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+      );
+    };
+    const timer = window.setInterval(updateClock, 30000);
+    return () => window.clearInterval(timer);
   }, []);
 
   // Listen to browser navigation for hidden /eileen admin route
@@ -409,9 +451,16 @@ export default function App() {
     );
     const unsubConfig = subscribeSiteConfig(
       (remote) => {
+        const remoteTs = extractConfigTimestampMs(remote);
         setSiteSettings((prev) => {
+          const prevTs = extractConfigTimestampMs(prev);
+          // Prevent stale Firestore documents from overwriting newer Express admin saves
+          if (prevTs > 0 && remoteTs > 0 && remoteTs < prevTs) {
+            return prev;
+          }
           const next = normalizeSiteSettings(remote, prev);
           writeCachedSiteConfig(next);
+          if (!next.introEnabled) setIntroDone(true);
           return next;
         });
       },
@@ -587,7 +636,18 @@ export default function App() {
         const res = await fetch(`/api/series?url=${encodeURIComponent(view.url)}`);
         if (!res.ok) throw new Error('failed');
         const data: SeriesDetail = await res.json();
-        if (!cancelled) setSeriesDetail(data);
+        if (!cancelled) {
+          setSeriesDetail(data);
+          // Auto-select season of last watched episode, or first season
+          if (data.seasons && data.seasons.length > 0) {
+            const watchedSeason = data.seasons.find((s) =>
+              s.episodes.some((ep) => watchedUrlSet.has(ep.url)),
+            );
+            setSelectedSeasonNum(watchedSeason ? watchedSeason.number : data.seasons[0].number);
+          } else {
+            setSelectedSeasonNum(1);
+          }
+        }
       } catch {
         if (!cancelled && view.fallbackItem) {
           setSeriesDetail({
@@ -890,12 +950,12 @@ export default function App() {
       <div className="min-h-dvh bg-black text-white flex flex-col items-center justify-center p-0 sm:p-3">
         <div className="w-full max-w-[1440px]">
           {watchError ? (
-            <div className="w-full aspect-video rounded-xl bg-[#10121B] border border-rose-500/30 flex flex-col items-center justify-center p-6 text-center gap-4">
+            <div className="w-full aspect-video rounded-xl bg-[#100608] border border-red-500/30 flex flex-col items-center justify-center p-6 text-center gap-4">
               <p className="text-base font-semibold text-white">{watchError}</p>
               <button
                 type="button"
                 onClick={() => setView({...view})}
-                className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-bold text-sm cursor-pointer"
+                className="btn-crimson-primary px-5 py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer"
               >
                 إعادة المحاولة
               </button>
@@ -959,6 +1019,10 @@ export default function App() {
           logoUrl={siteSettings.logoUrl || EILIN_LOGO_URL}
           effect={siteSettings.introEffect || 'crimson-burst'}
           textEffect={siteSettings.introTextEffect || 'word-cascade'}
+          titleEffect={siteSettings.introTitleEffect || 'gold-shimmer'}
+          glowColor={siteSettings.introGlowColor || '#FF1E2D'}
+          textSize={siteSettings.introTextSize || 'md'}
+          showFilmstrip={siteSettings.introShowFilmstrip ?? true}
           videoUrl={siteSettings.introVideoUrl || DEFAULT_INTRO_VIDEO_URL}
           onComplete={() => setIntroDone(true)}
         />
@@ -972,29 +1036,39 @@ export default function App() {
         />
       </div>
 
-      {/* Tablet Vertical Right Sidebar Rail (md to xl — matches Screenshot #2) */}
+      {/* Unified Right Sidebar — Compact Icon Rail on Tablet (md..xl) & Frosted Obsidian-Crimson Leanback Sidebar on TV/Desktop (xl+) */}
       <aside
         aria-label="القائمة الجانبية"
-        className="hidden md:flex xl:hidden fixed top-0 right-0 bottom-0 z-40 w-[92px] bg-[#080304]/95 backdrop-blur-xl border-l border-red-500/20 flex-col items-center py-4 justify-between"
+        className="hidden md:flex fixed top-0 right-0 bottom-0 z-40 w-[86px] xl:w-[228px] tv-sidebar-glass flex-col items-center xl:items-stretch py-5 px-2.5 xl:px-4 justify-between"
       >
-        <div className="flex flex-col items-center gap-4 w-full px-2">
+        <div className="flex flex-col items-center xl:items-stretch gap-5 w-full">
           <button
             type="button"
             onClick={() => navigateTo({kind: 'home'})}
             aria-label="ايلين - الرئيسية"
-            className="tv-focusable rounded-xl p-1 cursor-pointer transition-transform hover:scale-105 active:scale-95"
+            className="tv-focusable group rounded-2xl p-1.5 flex items-center justify-center xl:justify-start gap-3 cursor-pointer transition-transform hover:scale-[1.03] active:scale-95"
           >
-            <img
-              src={siteSettings.logoUrl || EILIN_LOGO_URL}
-              alt="ايلين"
-              loading="eager"
-              decoding="sync"
-              className="w-11 h-11 aspect-square rounded-2xl object-cover ring-1 ring-red-500/50 shadow-[0_6px_18px_rgba(229,9,20,0.6)]"
-              referrerPolicy="no-referrer"
-            />
+            <div className="relative shrink-0 rounded-2xl p-[2px] bg-gradient-to-br from-[#FF3040] via-[#7A0008] to-[#F5D393]/70 shadow-[0_8px_28px_-4px_rgba(229,9,20,0.75)]">
+              <img
+                src={siteSettings.logoUrl || EILIN_LOGO_URL}
+                alt="ايلين"
+                loading="eager"
+                decoding="sync"
+                className="w-11 h-11 xl:w-12 xl:h-12 aspect-square rounded-[14px] object-cover block"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className="hidden xl:flex flex-col items-start min-w-0">
+              <span className="text-xl font-black text-white leading-[1.3] tracking-tight">
+                {siteSettings.siteName || 'ايلين'}
+              </span>
+              <span className="text-[10px] font-bold tracking-[0.22em] text-red-300/85 uppercase">
+                EILEEN
+              </span>
+            </div>
           </button>
 
-          <nav className="flex flex-col items-center gap-1.5 w-full mt-2">
+          <nav className="flex flex-col gap-1.5 w-full mt-1">
             {[
               {
                 key: 'home',
@@ -1002,22 +1076,6 @@ export default function App() {
                 icon: Home,
                 active: view.kind === 'home',
                 onClick: () => navigateTo({kind: 'home'}),
-              },
-              {
-                key: 'latest',
-                label: 'الحلقات',
-                icon: Clapperboard,
-                active: view.kind === 'catalog' && view.category === 'latest',
-                onClick: () =>
-                  navigateTo({kind: 'catalog', category: 'latest', title: 'أحدث الحلقات', page: 1}),
-              },
-              {
-                key: 'series',
-                label: 'المسلسلات',
-                icon: Tv,
-                active: view.kind === 'catalog' && view.category === 'series',
-                onClick: () =>
-                  navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1}),
               },
               {
                 key: 'movies',
@@ -1028,128 +1086,12 @@ export default function App() {
                   navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1}),
               },
               {
-                key: 'favorites',
-                label: 'المفضلة',
-                icon: Heart,
-                active: view.kind === 'favorites',
-                onClick: () => navigateTo({kind: 'favorites'}),
-              },
-              {
-                key: 'download',
-                label: 'التطبيق',
-                icon: Download,
-                active: view.kind === 'download',
-                onClick: () => navigateTo({kind: 'download'}),
-              },
-            ].map((nav) => {
-              const Icon = nav.icon;
-              return (
-                <button
-                  key={nav.key}
-                  type="button"
-                  onClick={nav.onClick}
-                  className={`tv-focusable w-full py-2.5 px-1 rounded-2xl border flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
-                    nav.active
-                      ? 'nav-crimson-active text-white'
-                      : 'border-transparent text-zinc-300 hover:text-white hover:bg-red-600/15'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                  <span className="truncate">{nav.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="flex flex-col items-center gap-2 w-full px-2 border-t border-white/[0.08] pt-3">
-          {authReady && (
-            cloudUser ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setAccountMenuOpen((o) => !o)}
-                  className="tv-focusable w-full py-2 rounded-xl flex flex-col items-center gap-1 text-[11px] font-semibold text-zinc-200 hover:text-white hover:bg-white/5 cursor-pointer"
-                >
-                  {cloudUser.photoURL ? (
-                    <img
-                      src={cloudUser.photoURL}
-                      alt={cloudUser.displayName || 'حسابي'}
-                      referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover border border-red-400/60"
-                    />
-                  ) : (
-                    <UserIcon className="w-5 h-5 text-red-400" />
-                  )}
-                  <span>حسابي</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="tv-focusable w-full py-2 rounded-xl flex flex-col items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-red-300 hover:bg-red-500/10 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>خروج</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleSignIn}
-                className="tv-focusable w-full py-2.5 rounded-xl flex flex-col items-center gap-1 text-[11px] font-semibold text-red-200 bg-red-600/20 border border-red-500/35 hover:bg-red-600/30 cursor-pointer disabled:opacity-60"
-              >
-                <LogIn className="w-4 h-4 text-red-400" />
-                <span>دخول</span>
-              </button>
-            )
-          )}
-        </div>
-      </aside>
-
-      {/* Top Bar (Mobile: Menu/Logo/Search/Profile | Tablet: Search Pill Bar | Desktop/TV: Full Top Nav matching Screenshot #3) */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] md:mr-[92px] xl:mr-0 bg-[#080304]/90 backdrop-blur-xl border-b border-red-500/18">
-        <div className="max-w-[1880px] mx-auto h-14 sm:h-16 xl:h-[4.25rem] px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3 lg:gap-6">
-          {/* Right Zone: Mobile Menu + Brand Logo */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="فتح القائمة"
-              className="tv-focusable md:hidden w-10 h-10 rounded-xl bg-white/[0.04] hover:bg-red-600/20 border border-white/[0.08] flex items-center justify-center text-white cursor-pointer active:scale-95"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigateTo({kind: 'home'})}
-              aria-label="الرئيسية - ايلين"
-              className="tv-focusable flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer rounded-xl py-1 px-1 transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] md:hidden xl:flex"
-            >
-              <img
-                src={siteSettings.logoUrl || EILIN_LOGO_URL}
-                alt="ايلين"
-                loading="eager"
-                decoding="sync"
-                className="w-9 h-9 sm:w-10 sm:h-10 xl:w-11 xl:h-11 aspect-square rounded-xl object-cover ring-1 ring-red-500/55 shadow-[0_4px_16px_rgba(229,9,20,0.6)]"
-                referrerPolicy="no-referrer"
-              />
-              <span className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
-                ايلين
-              </span>
-            </button>
-          </div>
-
-          {/* Center Zone: Desktop/TV Navigation Links (matches Screenshot #3) */}
-          <nav className="hidden xl:flex items-center gap-1.5 2xl:gap-2.5 text-sm font-bold text-zinc-200">
-            {[
-              {
-                key: 'home',
-                label: 'الرئيسية',
-                icon: Home,
-                active: view.kind === 'home',
-                onClick: () => navigateTo({kind: 'home'}),
+                key: 'series',
+                label: 'المسلسلات',
+                icon: Tv,
+                active: view.kind === 'catalog' && view.category === 'series',
+                onClick: () =>
+                  navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1}),
               },
               {
                 key: 'latest',
@@ -1158,22 +1100,6 @@ export default function App() {
                 active: view.kind === 'catalog' && view.category === 'latest',
                 onClick: () =>
                   navigateTo({kind: 'catalog', category: 'latest', title: 'أحدث الحلقات', page: 1}),
-              },
-              {
-                key: 'series',
-                label: 'المسلسلات',
-                icon: Tv,
-                active: view.kind === 'catalog' && view.category === 'series',
-                onClick: () =>
-                  navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1}),
-              },
-              {
-                key: 'movies',
-                label: 'الأفلام',
-                icon: Film,
-                active: view.kind === 'catalog' && view.category === 'movies',
-                onClick: () =>
-                  navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1}),
               },
               {
                 key: 'archive',
@@ -1185,7 +1111,7 @@ export default function App() {
               },
               {
                 key: 'favorites',
-                label: 'المفضلة',
+                label: 'مفضلتي',
                 icon: Heart,
                 active: view.kind === 'favorites',
                 onClick: () => navigateTo({kind: 'favorites'}),
@@ -1197,6 +1123,13 @@ export default function App() {
                 active: view.kind === 'download',
                 onClick: () => navigateTo({kind: 'download'}),
               },
+              {
+                key: 'search',
+                label: 'البحث',
+                icon: Search,
+                active: searchOpen,
+                onClick: () => setSearchOpen(true),
+              },
             ].map((nav) => {
               const Icon = nav.icon;
               return (
@@ -1204,68 +1137,200 @@ export default function App() {
                   key={nav.key}
                   type="button"
                   onClick={nav.onClick}
-                  className={`tv-focusable inline-flex items-center gap-2 px-4 py-2 rounded-xl border whitespace-nowrap shrink-0 transition-all duration-200 active:scale-[0.96] cursor-pointer ${
+                  title={nav.label}
+                  className={`tv-focusable w-full py-2.5 px-2 xl:px-3.5 rounded-2xl border flex flex-col xl:flex-row items-center justify-center xl:justify-start gap-1 xl:gap-3 text-[10.5px] xl:text-[14px] font-bold transition-all duration-200 cursor-pointer active:scale-[0.97] ${
                     nav.active
                       ? 'nav-crimson-active text-white'
-                      : 'border-transparent text-zinc-200 hover:text-white hover:bg-red-600/15 hover:border-red-500/25'
+                      : 'border-transparent text-zinc-300 hover:text-white hover:bg-red-600/16 hover:border-red-500/25'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{nav.label}</span>
+                  <Icon className="w-5 h-5 shrink-0" />
+                  <span className="truncate xl:whitespace-nowrap leading-snug">{nav.label}</span>
                 </button>
               );
             })}
           </nav>
+        </div>
 
-          {/* Left Zone: Pill Search Bar + Profile Action */}
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-1 md:flex-1 xl:flex-initial justify-end">
+        <div className="flex flex-col items-center xl:items-stretch gap-2 w-full border-t border-white/[0.08] pt-3.5">
+          {authReady && (
+            cloudUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((o) => !o)}
+                  className="tv-focusable w-full py-2 px-2 xl:px-3 rounded-xl flex flex-col xl:flex-row items-center gap-1 xl:gap-2.5 text-[11px] xl:text-sm font-semibold text-zinc-200 hover:text-white hover:bg-white/5 cursor-pointer"
+                >
+                  {cloudUser.photoURL ? (
+                    <img
+                      src={cloudUser.photoURL}
+                      alt={cloudUser.displayName || 'حسابي'}
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 rounded-full object-cover border border-red-400/70 shrink-0"
+                    />
+                  ) : (
+                    <UserIcon className="w-5 h-5 text-red-400 shrink-0" />
+                  )}
+                  <span className="truncate">{(cloudUser.displayName || 'حسابي').split(' ')[0]}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="tv-focusable w-full py-2 px-2 xl:px-3 rounded-xl flex flex-col xl:flex-row items-center gap-1 xl:gap-2.5 text-[11px] xl:text-xs font-semibold text-zinc-400 hover:text-red-300 hover:bg-red-500/10 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleSignIn}
+                className="tv-focusable w-full py-2.5 px-2 xl:px-3.5 rounded-xl flex flex-col xl:flex-row items-center justify-center gap-1 xl:gap-2 text-[11px] xl:text-sm font-bold text-red-100 bg-red-600/22 border border-red-500/40 hover:bg-red-600/35 cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-4 h-4 text-red-300 shrink-0" />
+                <span>{authBusy ? 'جاري الدخول...' : 'دخول'}</span>
+              </button>
+            )
+          )}
+        </div>
+      </aside>
+
+      {/* Top Bar — Mobile: Logo+Search+Account + Scrollable Pill Tabs | Tablet: Centered Glass Tab Strip + 4K Badge | TV/Desktop: Minimal Status Bar with Live Clock */}
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] md:mr-[86px] xl:mr-[228px] bg-[#070304]/86 backdrop-blur-xl border-b border-red-500/14">
+        <div className="max-w-[1880px] mx-auto h-14 sm:h-16 px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          {/* Right Zone: Mobile Menu + Brand Logo */}
+          <div className="flex items-center gap-2 shrink-0 xl:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="فتح القائمة"
+              className="tv-focusable md:hidden w-10 h-10 rounded-full bg-white/[0.05] hover:bg-red-600/20 border border-white/[0.1] flex items-center justify-center text-white cursor-pointer active:scale-95"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo({kind: 'home'})}
+              aria-label="الرئيسية - ايلين"
+              className="tv-focusable flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer rounded-xl py-1 px-1 transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] md:hidden"
+            >
+              <img
+                src={siteSettings.logoUrl || EILIN_LOGO_URL}
+                alt="ايلين"
+                loading="eager"
+                decoding="sync"
+                className="w-9 h-9 aspect-square rounded-xl object-cover ring-1 ring-red-500/60 shadow-[0_4px_18px_rgba(229,9,20,0.68)]"
+                referrerPolicy="no-referrer"
+              />
+              <div className="flex flex-col items-start leading-none">
+                <span className="text-lg font-black text-white leading-[1.2]">
+                  {siteSettings.siteName || 'ايلين'}
+                </span>
+                <span className="text-[9px] font-bold tracking-[0.2em] text-red-300/80">
+                  EILEEN
+                </span>
+              </div>
+            </button>
+          </div>
+
+          {/* Center Zone: Tablet Frosted Glass Tab Pill Strip */}
+          <nav
+            aria-label="تصنيفات سريعة"
+            className="hidden md:flex xl:hidden items-center gap-1 px-2 py-1.5 rounded-full glass-obsidian text-xs font-bold text-zinc-200 overflow-x-auto no-scrollbar"
+          >
+            {[
+              {key: 'home', label: 'الرئيسية', active: view.kind === 'home', onClick: () => navigateTo({kind: 'home'})},
+              {key: 'movies', label: 'الأفلام', active: view.kind === 'catalog' && view.category === 'movies', onClick: () => navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1})},
+              {key: 'series', label: 'المسلسلات', active: view.kind === 'catalog' && view.category === 'series', onClick: () => navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1})},
+              {key: 'latest', label: 'أحدث الحلقات', active: view.kind === 'catalog' && view.category === 'latest', onClick: () => navigateTo({kind: 'catalog', category: 'latest', title: 'أحدث الحلقات', page: 1})},
+              {key: 'favorites', label: 'مكتبتي', active: view.kind === 'favorites', onClick: () => navigateTo({kind: 'favorites'})},
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={tab.onClick}
+                className={`tv-focusable px-3.5 py-1.5 rounded-full whitespace-nowrap transition-all cursor-pointer ${
+                  tab.active
+                    ? 'bg-gradient-to-l from-[#FF1E2D] to-[#9E000A] text-white shadow-[0_4px_14px_rgba(229,9,20,0.65)]'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Desktop / Android TV Right-Side Contextual Search Pill */}
+          <div className="hidden xl:flex items-center gap-3">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="tv-focusable md:flex items-center gap-2.5 hidden h-10 w-full max-w-md xl:w-64 2xl:w-80 px-4 rounded-full bg-[#160B0E] hover:bg-[#200E13] border border-red-500/25 hover:border-red-400/55 text-sm text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
+              className="tv-focusable flex items-center gap-2.5 h-10 w-72 2xl:w-96 px-4 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-red-500/28 hover:border-red-400/60 text-sm text-zinc-300 hover:text-white transition-all cursor-pointer"
             >
-              <Search className="w-4 h-4 text-red-400 shrink-0" />
-              <span className="truncate">ابحث عن فيلم أو مسلسل ...</span>
+              <Search className="w-4 h-4 text-[#FF2A38] shrink-0" />
+              <span className="truncate">ابحث عن مسلسل أو فيلم...</span>
             </button>
+            <span className="px-2.5 py-1 rounded-md border border-[#F5D393]/60 bg-[#F5D393]/10 text-[11px] font-black text-[#F5D393] tracking-wider">
+              4K HDR
+            </span>
+          </div>
+
+          {/* Left Zone: Search, 4K Mark, TV Live Clock, Wifi & Profile */}
+          <div className="flex items-center gap-2 sm:gap-2.5 justify-end">
+            {/* Tablet 4K Badge */}
+            <span className="hidden md:inline-flex xl:hidden px-2 py-0.5 rounded-md border border-[#F5D393]/55 bg-[#F5D393]/10 text-[10px] font-black text-[#F5D393]">
+              4K
+            </span>
+
+            {/* TV / Desktop Live Clock & Wifi Icon (Matches TV Mockup) */}
+            <div className="hidden xl:flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-white/[0.1] text-zinc-200">
+              <Clock className="w-3.5 h-3.5 text-[#F5D393]" />
+              <span className="text-xs font-bold font-mono-nums">{tvClock}</span>
+              <span className="w-px h-3.5 bg-white/15" />
+              <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+            </div>
 
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label="بحث"
-              className="tv-focusable md:hidden w-10 h-10 rounded-full bg-[#160B0E] border border-red-500/28 flex items-center justify-center text-white cursor-pointer active:scale-95"
+              className="tv-focusable xl:hidden w-10 h-10 rounded-full bg-[#160B0E] border border-red-500/30 flex items-center justify-center text-white cursor-pointer active:scale-95"
             >
-              <Search className="w-4 h-4 text-red-400" />
+              <Search className="w-4 h-4 text-[#FF2A38]" />
             </button>
 
             {authReady && (
-              <div className="relative md:hidden xl:block">
+              <div className="relative">
                 {cloudUser ? (
                   <>
                     <button
                       type="button"
                       onClick={() => setAccountMenuOpen((o) => !o)}
                       aria-label="حسابي والمزامنة السحابية"
-                      className="tv-focusable inline-flex items-center gap-2 h-10 px-2 sm:px-3 rounded-full bg-[#160B0E] hover:bg-[#200E13] border border-red-500/35 text-xs sm:text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-all cursor-pointer"
+                      className="tv-focusable inline-flex items-center gap-2 h-10 px-1.5 sm:px-2.5 rounded-full bg-[#160B0E] hover:bg-[#200E13] border border-red-500/40 text-xs sm:text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-all cursor-pointer"
                     >
                       {cloudUser.photoURL ? (
                         <img
                           src={cloudUser.photoURL}
                           alt={cloudUser.displayName || 'الحساب'}
                           referrerPolicy="no-referrer"
-                          className="w-7 h-7 rounded-full object-cover border border-red-400/70"
+                          className="w-7 h-7 rounded-full object-cover border border-red-400/75"
                         />
                       ) : (
                         <span className="w-7 h-7 rounded-full bg-red-600/30 text-red-200 flex items-center justify-center">
                           <UserIcon className="w-4 h-4" />
                         </span>
                       )}
-                      <span className="hidden xl:inline max-w-[96px] truncate">
+                      <span className="hidden sm:inline max-w-[96px] truncate">
                         {(cloudUser.displayName || 'حسابي').split(' ')[0]}
                       </span>
                     </button>
 
                     {accountMenuOpen && (
-                      <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[#12070A] border border-red-500/35 shadow-[0_20px_50px_rgba(0,0,0,0.9)] p-3.5 space-y-2.5 z-50 animate-view-enter">
+                      <div className="absolute left-0 mt-2 w-64 rounded-2xl glass-obsidian p-3.5 space-y-2.5 z-50 animate-view-enter">
                         <div className="pb-2 border-b border-white/[0.08] space-y-0.5">
                           <p className="text-sm font-bold text-white truncate">
                             {cloudUser.displayName || 'عضو ايلين'}
@@ -1291,7 +1356,7 @@ export default function App() {
                     type="button"
                     disabled={authBusy}
                     onClick={handleGoogleSignIn}
-                    className="tv-focusable inline-flex items-center gap-2 h-10 px-3 sm:px-4 rounded-full bg-gradient-to-l from-[#E50914] to-[#9E000A] hover:brightness-110 border border-red-400/45 text-xs sm:text-sm font-bold text-white whitespace-nowrap shrink-0 shadow-[0_6px_20px_-6px_rgba(229,9,20,0.7)] transition-all cursor-pointer disabled:opacity-60"
+                    className="tv-focusable inline-flex items-center gap-1.5 h-9 sm:h-10 px-3 sm:px-4 rounded-full bg-gradient-to-l from-[#E50914] to-[#9E000A] hover:brightness-110 border border-red-400/45 text-xs sm:text-sm font-bold text-white whitespace-nowrap shrink-0 shadow-[0_6px_20px_-6px_rgba(229,9,20,0.7)] transition-all cursor-pointer disabled:opacity-60"
                   >
                     <LogIn className="w-4 h-4" />
                     <span className="hidden sm:inline">{authBusy ? 'جاري الدخول...' : 'دخول'}</span>
@@ -1300,6 +1365,31 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Mobile Scrollable Filter Pill Tabs (Matches Mobile Mockup!) */}
+        <div className="md:hidden flex items-center gap-2 overflow-x-auto no-scrollbar px-3.5 pb-2.5 pt-1">
+          {[
+            {key: 'home', label: 'الرئيسية', active: view.kind === 'home', onClick: () => navigateTo({kind: 'home'})},
+            {key: 'movies', label: 'أفلام', active: view.kind === 'catalog' && view.category === 'movies', onClick: () => navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1})},
+            {key: 'series', label: 'مسلسلات', active: view.kind === 'catalog' && view.category === 'series', onClick: () => navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1})},
+            {key: 'latest', label: 'أحدث الحلقات', active: view.kind === 'catalog' && view.category === 'latest', onClick: () => navigateTo({kind: 'catalog', category: 'latest', title: 'أحدث الحلقات', page: 1})},
+            {key: 'archive', label: 'مسلسلات كاملة', active: view.kind === 'catalog' && view.category === 'archive', onClick: () => navigateTo({kind: 'catalog', category: 'archive', title: 'مسلسلات كاملة', page: 1})},
+            {key: 'favorites', label: 'قائمتي', active: view.kind === 'favorites', onClick: () => navigateTo({kind: 'favorites'})},
+          ].map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              onClick={pill.onClick}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all active:scale-95 cursor-pointer ${
+                pill.active
+                  ? 'bg-gradient-to-l from-[#FF1E2D] to-[#9E000A] border-red-300/60 text-white shadow-[0_4px_16px_-2px_rgba(255,30,45,0.75)]'
+                  : 'bg-[#160A0D]/90 border-white/12 text-zinc-300'
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -1369,171 +1459,230 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content Stage (Offset for Tablet Right Rail) */}
-      <main className="flex-1 md:mr-[92px] xl:mr-0 pb-24 md:pb-12">
+      {/* Main Content Stage (Offset for Tablet Rail & TV Frosted Sidebar) */}
+      <main className="flex-1 md:mr-[86px] xl:mr-[228px] pb-28 md:pb-12">
         {/* HOME VIEW */}
         {view.kind === 'home' && (
           <div key="view-home" className="animate-view-enter space-y-6 sm:space-y-8 pt-3 sm:pt-5">
-            {/* Rounded Crimson-Rimmed Hero Banner (Matches Mobile, Tablet & Desktop Screenshots) */}
+            {/* Hero Stage: Full Width on Mobile & TV, Bento 2/3 + Trending 1/3 on Tablet */}
             <section className="px-3 sm:px-6 lg:px-8 max-w-[1880px] mx-auto">
-              <div className="hero-crimson-frame relative rounded-2xl sm:rounded-3xl overflow-hidden bg-[#0E0507] min-h-[215px] sm:min-h-[300px] md:min-h-[320px] lg:min-h-[390px] xl:min-h-[460px] flex items-end">
-                {(currentHero?.widePoster || currentHero?.poster) && (
+              <div className="grid grid-cols-1 md:grid-cols-12 xl:grid-cols-1 gap-4 items-stretch">
+                <div className="md:col-span-8 xl:col-span-1 hero-crimson-frame relative rounded-2xl sm:rounded-3xl overflow-hidden bg-[#0E0507] min-h-[260px] sm:min-h-[340px] md:min-h-[360px] lg:min-h-[410px] xl:min-h-[490px] flex items-end">
+                  {/* Subtle filmstrip perforation edge accent */}
                   <div
-                    className="pointer-events-none absolute inset-0 will-change-transform transition-opacity duration-700"
-                    style={{transform: `translate3d(0, ${Math.min(48, parallaxY * 0.45)}px, 0) scale(1.05)`}}
-                  >
-                    <img
-                      key={currentHero.widePoster || currentHero.poster}
-                      src={currentHero.widePoster || currentHero.poster}
-                      alt={currentHero.title}
-                      loading="eager"
-                      decoding="sync"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-[50%_20%] animate-hero-kenburns"
-                    />
-                  </div>
-                )}
-
-                {/* Rich Crimson-Obsidian Multi-Directional Scrim */}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050304]/95 via-[#050304]/38 to-transparent" />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-l from-[#050304]/92 via-[#1A0508]/45 to-transparent" />
-                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_70%_at_0%_100%,rgba(229,9,20,0.22),transparent_70%)]" />
-
-                {/* Left / Right Side Carousel Arrows (Matches Desktop Screenshot #3) */}
-                {featured.length > 1 && !homeLoading && !homeError && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => selectHeroIndex(heroIdx - 1)}
-                      aria-label="الشريحة السابقة"
-                      className="tv-focusable hidden sm:flex absolute right-3 lg:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 lg:w-11 lg:h-11 rounded-full bg-black/55 hover:bg-red-600/80 border border-white/25 text-white items-center justify-center backdrop-blur-md transition-all cursor-pointer active:scale-95"
+                    aria-hidden="true"
+                    className="hidden sm:block pointer-events-none absolute top-0 inset-x-0 h-2.5 z-10 opacity-30 hero-filmstrip-corner"
+                  />
+                  {(currentHero?.widePoster || currentHero?.poster) && (
+                    <div
+                      className="pointer-events-none absolute inset-0 will-change-transform transition-opacity duration-700"
+                      style={{transform: `translate3d(0, ${Math.min(48, parallaxY * 0.4)}px, 0) scale(1.05)`}}
                     >
-                      <ChevronRight className="w-5 h-5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectHeroIndex(heroIdx + 1)}
-                      aria-label="الشريحة التالية"
-                      className="tv-focusable hidden sm:flex absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 lg:w-11 lg:h-11 rounded-full bg-black/55 hover:bg-red-600/80 border border-white/25 text-white items-center justify-center backdrop-blur-md transition-all cursor-pointer active:scale-95"
-                    >
-                      <ChevronLeft className="w-5 h-5" />
-                    </button>
-                  </>
-                )}
-
-                <div className="relative z-10 w-full px-4 sm:px-8 lg:px-14 pb-8 sm:pb-10 lg:pb-12 pt-16 sm:pt-20">
-                  {homeLoading ? (
-                    <div className="max-w-lg space-y-3">
-                      <div className="h-4 w-28 rounded-lg bg-white/10 animate-pulse" />
-                      <div className="h-9 w-3/4 rounded-xl bg-white/10 animate-pulse" />
-                      <div className="h-11 w-40 rounded-full bg-white/10 animate-pulse" />
+                      <img
+                        key={currentHero.widePoster || currentHero.poster}
+                        src={currentHero.widePoster || currentHero.poster}
+                        alt={currentHero.title}
+                        loading="eager"
+                        decoding="sync"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-[50%_20%] animate-hero-kenburns"
+                      />
                     </div>
-                  ) : homeError ? (
-                    <div className="max-w-lg space-y-3">
-                      <h1 className="text-2xl sm:text-3xl font-bold text-white">{siteSettings.siteName}</h1>
-                      <p className="text-zinc-200 text-sm">{homeError}</p>
+                  )}
+
+                  {/* Rich Obsidian + Crimson Multi-Directional Scrims */}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050304]/96 via-[#050304]/36 to-transparent" />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-l from-[#050304]/94 via-[#1A0508]/45 to-transparent" />
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_70%_at_0%_100%,rgba(229,9,20,0.24),transparent_70%)]" />
+
+                  {/* Carousel Arrows */}
+                  {featured.length > 1 && !homeLoading && !homeError && (
+                    <>
                       <button
                         type="button"
-                        onClick={fetchHome}
-                        className="tv-focusable btn-crimson-primary px-6 py-2.5 rounded-full bg-gradient-to-l from-[#E50914] to-[#B0000B] text-white font-bold text-sm cursor-pointer"
+                        onClick={() => selectHeroIndex(heroIdx - 1)}
+                        aria-label="الشريحة السابقة"
+                        className="tv-focusable hidden sm:flex absolute right-3 lg:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 lg:w-11 lg:h-11 rounded-full bg-black/55 hover:bg-red-600/80 border border-white/25 text-white items-center justify-center backdrop-blur-md transition-all cursor-pointer active:scale-95"
                       >
-                        إعادة التحميل
+                        <ChevronRight className="w-5 h-5" />
                       </button>
-                    </div>
-                  ) : (
-                    currentHero && (
-                      <div
-                        key={currentHero.id}
-                        className="flex flex-col items-start max-w-2xl space-y-2.5 sm:space-y-3.5 animate-view-enter"
+                      <button
+                        type="button"
+                        onClick={() => selectHeroIndex(heroIdx + 1)}
+                        aria-label="الشريحة التالية"
+                        className="tv-focusable hidden sm:flex absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 lg:w-11 lg:h-11 rounded-full bg-black/55 hover:bg-red-600/80 border border-white/25 text-white items-center justify-center backdrop-blur-md transition-all cursor-pointer active:scale-95"
                       >
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs font-bold text-red-200">
-                          <span className="inline-block w-2 h-2 rounded-full bg-[#FF1E2D] shadow-[0_0_8px_#FF1E2D]" />
-                          <span>
-                            {currentHero.pickReason === 'latest'
-                              ? 'أحدث الحلقات اليوم'
-                              : 'الأكثر مشاهدة على ايلين'}
-                          </span>
-                          <span aria-hidden="true" className="text-white/40">
-                            ·
-                          </span>
-                          <span className="text-zinc-200">
-                            {currentHero.type === 'movie'
-                              ? 'فيلم مترجم'
-                              : currentHero.type === 'series'
-                                ? 'مسلسل تركي'
-                                : currentHero.episodeNumber
-                                  ? `الحلقة ${currentHero.episodeNumber}`
-                                  : 'حلقة جديدة'}
-                          </span>
-                        </div>
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                    </>
+                  )}
 
-                        <h1
-                          className="text-2xl sm:text-4xl lg:text-5xl font-bold text-white leading-[1.16] tracking-tight drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"
-                          style={{textWrap: 'balance'}}
-                        >
-                          {currentHero.title}
-                        </h1>
-
-                        {currentHero.description && (
-                          <p className="hidden sm:block text-xs sm:text-sm text-zinc-200/90 line-clamp-2 max-w-xl leading-relaxed">
-                            {currentHero.description}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMedia(currentHero)}
-                            className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 min-h-[40px] sm:min-h-[46px] px-5 sm:px-7 py-2 rounded-full bg-gradient-to-l from-[#FF1E2D] to-[#B8000B] border border-red-300/45 text-white font-bold text-xs sm:text-sm lg:text-base shadow-[0_10px_28px_-6px_rgba(255,30,45,0.78)] cursor-pointer"
-                          >
-                            <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
-                            <span>مشاهدة الآن</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => toggleFavorite(currentHero)}
-                            aria-label="حفظ في المفضلة"
-                            className="tv-focusable inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[46px] px-3.5 sm:px-4 py-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white font-semibold text-xs sm:text-sm backdrop-blur-md cursor-pointer transition-all active:scale-95"
-                          >
-                            <Bookmark
-                              className={`w-4 h-4 ${
-                                favorites.some((f) => f.url === currentHero.url)
-                                  ? 'fill-[#FF1E2D] text-[#FF1E2D]'
-                                  : ''
-                              }`}
-                            />
-                            <span className="hidden sm:inline">
-                              {favorites.some((f) => f.url === currentHero.url)
-                                ? 'في المفضلة'
-                                : 'حفظ'}
-                            </span>
-                          </button>
-                        </div>
+                  <div className="relative z-10 w-full px-4 sm:px-8 lg:px-14 pb-9 sm:pb-11 lg:pb-12 pt-16 sm:pt-20 overflow-visible">
+                    {homeLoading ? (
+                      <div className="max-w-lg space-y-3">
+                        <div className="h-5 w-36 rounded-lg bg-white/10 animate-pulse" />
+                        <div className="h-10 w-3/4 rounded-xl bg-white/10 animate-pulse" />
+                        <div className="h-11 w-44 rounded-full bg-white/10 animate-pulse" />
                       </div>
-                    )
+                    ) : homeError ? (
+                      <div className="max-w-lg space-y-3">
+                        <h1 className="text-2xl sm:text-3xl font-bold text-white leading-[1.35]">
+                          {siteSettings.siteName}
+                        </h1>
+                        <p className="text-zinc-200 text-sm leading-relaxed">{homeError}</p>
+                        <button
+                          type="button"
+                          onClick={fetchHome}
+                          className="tv-focusable btn-crimson-primary px-6 py-2.5 rounded-full bg-gradient-to-l from-[#E50914] to-[#B0000B] text-white font-bold text-sm cursor-pointer"
+                        >
+                          إعادة التحميل
+                        </button>
+                      </div>
+                    ) : (
+                      currentHero && (
+                        <div
+                          key={currentHero.id}
+                          className="flex flex-col items-start max-w-2xl space-y-2.5 sm:space-y-3.5 animate-view-enter overflow-visible"
+                        >
+                          {/* Signature Filmstrip Ribbon Badge */}
+                          <span className="filmstrip-ribbon inline-flex items-center gap-2 px-4 py-1 rounded-sm text-[11px] sm:text-xs font-extrabold text-white tracking-wide">
+                            <span>
+                              {currentHero.pickReason === 'latest'
+                                ? 'أحدث حلقة على ايلين'
+                                : 'عمل مميز من ايلين'}
+                            </span>
+                          </span>
+
+                          {/* Warm-Gold Hero Title (generous Arabic line-height & padding so zero letters clip) */}
+                          <h1
+                            className="text-hero-gold text-[clamp(1.65rem,4.2vw,3.35rem)] font-black leading-[1.35] py-1 tracking-normal overflow-visible"
+                            style={{textWrap: 'balance'}}
+                          >
+                            {currentHero.title}
+                          </h1>
+
+                          {/* Metadata Line */}
+                          <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-200">
+                            <span className="text-[#F5D393] font-bold">4K HDR</span>
+                            <span aria-hidden="true" className="text-white/40">•</span>
+                            <span>
+                              {currentHero.type === 'movie'
+                                ? 'فيلم مترجم'
+                                : currentHero.type === 'series'
+                                  ? 'مسلسل تركي'
+                                  : currentHero.episodeNumber
+                                    ? `الحلقة ${currentHero.episodeNumber}`
+                                    : 'حلقة جديدة'}
+                            </span>
+                          </div>
+
+                          {currentHero.description && (
+                            <p className="hidden sm:block text-xs sm:text-sm text-zinc-200/90 line-clamp-2 max-w-xl leading-relaxed">
+                              {currentHero.description}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenMedia(currentHero)}
+                              className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 min-h-[42px] sm:min-h-[48px] px-6 sm:px-8 py-2 rounded-full bg-gradient-to-l from-[#FF1E2D] via-[#E50914] to-[#9E000A] border border-red-300/50 text-white font-bold text-xs sm:text-sm lg:text-base shadow-[0_12px_30px_-6px_rgba(255,30,45,0.82)] cursor-pointer"
+                            >
+                              <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                              <span>شاهد الآن</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleFavorite(currentHero)}
+                              aria-label="حفظ في قائمتي"
+                              className="tv-focusable inline-flex items-center gap-2 min-h-[42px] sm:min-h-[48px] px-4 sm:px-5 py-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/22 text-white font-semibold text-xs sm:text-sm backdrop-blur-md cursor-pointer transition-all active:scale-95"
+                            >
+                              <Bookmark
+                                className={`w-4 h-4 ${
+                                  favorites.some((f) => f.url === currentHero.url)
+                                    ? 'fill-[#F5D393] text-[#F5D393]'
+                                    : ''
+                                }`}
+                              />
+                              <span>
+                                {favorites.some((f) => f.url === currentHero.url)
+                                  ? 'في قائمتي'
+                                  : '+ قائمتي'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  {/* Pagination Dots */}
+                  {featured.length > 1 && (
+                    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
+                      {featured.slice(0, 7).map((item, idx) => {
+                        const active = idx === heroIdx;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => selectHeroIndex(idx)}
+                            aria-label={`عرض ${item.title}`}
+                            className={`rounded-full transition-all duration-300 cursor-pointer ${
+                              active
+                                ? 'w-6 sm:w-7 h-2 bg-[#FF1E2D] shadow-[0_0_10px_#FF1E2D]'
+                                : 'w-2 h-2 bg-white/55 hover:bg-white'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
 
-                {/* Centered Carousel Pagination Dots (Matches Reference Screenshots) */}
-                {featured.length > 1 && (
-                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 sm:gap-2">
-                    {featured.slice(0, 7).map((item, idx) => {
-                      const active = idx === heroIdx;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => selectHeroIndex(idx)}
-                          aria-label={`عرض ${item.title}`}
-                          className={`rounded-full transition-all duration-300 cursor-pointer ${
-                            active
-                              ? 'w-6 sm:w-7 h-2 bg-[#FF1E2D] shadow-[0_0_10px_#FF1E2D]'
-                              : 'w-2 h-2 bg-white/55 hover:bg-white'
-                          }`}
-                        />
-                      );
-                    })}
+                {/* Tablet Bento Top Trending 1-2-3 Panel (md..xl — Matches Tablet Mockup!) */}
+                {homeData && (homeData.allSeries.length > 0 || homeData.movies.length > 0) && (
+                  <div className="hidden md:flex xl:hidden md:col-span-4 rounded-3xl glass-obsidian p-4 flex-col gap-3 justify-between overflow-hidden relative">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-10 -left-10 w-36 h-36 rounded-full bg-red-600/20 blur-2xl"
+                    />
+                    <div className="relative z-10 flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-extrabold text-white leading-[1.35]">
+                        الأكثر رواجاً هذا الأسبوع
+                      </h2>
+                      <span className="text-[10px] font-bold text-[#F5D393]">TOP 3</span>
+                    </div>
+                    <div className="relative z-10 flex flex-col gap-2.5 flex-1 justify-center">
+                      {(homeData.allSeries.length >= 3 ? homeData.allSeries : homeData.latestEpisodes)
+                        .slice(0, 3)
+                        .map((item, idx) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleOpenMedia(item)}
+                            className="tv-focusable group flex items-center gap-3 p-1.5 rounded-2xl bg-white/[0.04] hover:bg-red-600/18 border border-white/[0.06] hover:border-red-500/45 transition-all text-right cursor-pointer"
+                          >
+                            <span className="trending-rank-num text-2xl w-7 text-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <img
+                              src={item.poster}
+                              alt={item.title}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-16 rounded-xl object-cover shrink-0 border border-white/10"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold text-white line-clamp-2 leading-[1.35] group-hover:text-[#F5D393]">
+                                {item.title}
+                              </p>
+                              <p className="text-[10px] text-zinc-400 mt-0.5">
+                                {item.type === 'movie' ? 'فيلم مترجم' : 'مسلسل تركي'}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1797,9 +1946,11 @@ export default function App() {
                   />
 
                   <CarouselRow
-                    title="أحدث المسلسلات"
-                    icon={<Tv className="w-5 h-5" />}
+                    title="الأكثر شعبية حالياً"
+                    subtitle="أقوى الأعمال التركية متابعةً على ايلين"
+                    icon={<Award className="w-5 h-5 text-[#F5D393]" />}
                     items={homeData.allSeries}
+                    ranked
                     onSelect={handleOpenMedia}
                     onViewAll={() =>
                       navigateTo({
@@ -1812,9 +1963,11 @@ export default function App() {
                   />
 
                   <CarouselRow
-                    title="أحدث الأفلام"
+                    title="أفلام الأسبوع الحصرية"
+                    subtitle="باقة مختارة من الأفلام التركية المترجمة بجودة عالية"
                     icon={<Film className="w-5 h-5" />}
                     items={homeData.movies}
+                    filmstripBand
                     onSelect={handleOpenMedia}
                     onViewAll={() =>
                       navigateTo({
@@ -1830,6 +1983,7 @@ export default function App() {
                     title="مسلسلات كاملة"
                     icon={<Layers className="w-5 h-5" />}
                     items={homeData.completedSeries}
+                    landscape
                     onSelect={handleOpenMedia}
                     onViewAll={() =>
                       navigateTo({
@@ -2055,13 +2209,13 @@ export default function App() {
                   type="button"
                   onClick={goBack}
                   aria-label="رجوع"
-                  className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/10 flex items-center justify-center text-zinc-200 hover:text-white active:scale-95 transition-all cursor-pointer"
+                  className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#12070A] border border-white/10 hover:border-red-500/40 flex items-center justify-center text-zinc-200 hover:text-white active:scale-95 transition-all cursor-pointer"
                 >
                   <ArrowRight className="w-5 h-5" />
                 </button>
                 <div>
-                  <h1 className="text-2xl sm:text-3xl font-bold text-white">{view.title}</h1>
-                  <p className="text-xs sm:text-sm text-zinc-400 mt-1 font-mono-nums">
+                  <h1 className="text-2xl sm:text-3xl font-bold text-white leading-[1.35]">{view.title}</h1>
+                  <p className="text-xs sm:text-sm text-[#F5D393]/85 mt-1 font-mono-nums">
                     الصفحة {view.page}
                   </p>
                 </div>
@@ -2073,7 +2227,7 @@ export default function App() {
                 {Array.from({length: 18}).map((_, i) => (
                   <div
                     key={i}
-                    className="aspect-[2/3] rounded-2xl bg-[#10121B] border border-white/[0.05] animate-pulse"
+                    className="aspect-[2/3] rounded-2xl bg-[#12070A] border border-white/[0.06] animate-pulse"
                   />
                 ))}
               </div>
@@ -2088,7 +2242,7 @@ export default function App() {
                         setView({...view, page: Math.max(1, view.page - 1)});
                         window.scrollTo({top: 0, behavior: 'smooth'});
                       }}
-                      className="tv-focusable inline-flex items-center gap-1.5 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#10121B] border border-white/10 text-sm font-medium text-white cursor-pointer"
+                      className="tv-focusable inline-flex items-center gap-1.5 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#12070A] border border-white/10 text-sm font-medium text-white cursor-pointer"
                     >
                       <ChevronRight className="w-4 h-4" />
                       <span>الصفحة السابقة</span>
@@ -2100,7 +2254,7 @@ export default function App() {
                       setView({...view, page: 1});
                       window.scrollTo({top: 0, behavior: 'smooth'});
                     }}
-                    className="tv-focusable min-h-[46px] px-5 py-2.5 rounded-xl bg-amber-500 text-black font-bold text-sm cursor-pointer"
+                    className="tv-focusable btn-crimson-primary min-h-[46px] px-5 py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer"
                   >
                     العودة للصفحة الأولى
                   </button>
@@ -2123,13 +2277,13 @@ export default function App() {
                       setView({...view, page: Math.max(1, view.page - 1)});
                       window.scrollTo({top: 0, behavior: 'smooth'});
                     }}
-                    className="tv-focusable btn-cinema-glass inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-[#10121B] border border-white/10 text-sm font-semibold text-white disabled:opacity-35 hover:border-amber-400/40 cursor-pointer disabled:cursor-not-allowed"
+                    className="tv-focusable btn-cinema-glass inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-[#12070A] border border-white/12 text-sm font-semibold text-white disabled:opacity-35 hover:border-red-500/50 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronRight className="w-4 h-4" />
                     <span>الصفحة السابقة</span>
                   </button>
 
-                  <span className="text-sm text-zinc-300 font-mono-nums px-2">
+                  <span className="text-sm text-[#F5D393] font-mono-nums px-2">
                     صفحة {view.page}
                   </span>
 
@@ -2139,7 +2293,7 @@ export default function App() {
                       setView({...view, page: view.page + 1});
                       window.scrollTo({top: 0, behavior: 'smooth'});
                     }}
-                    className="tv-focusable btn-cinema-primary inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl bg-gradient-to-l from-rose-600/90 to-amber-500/90 text-sm font-bold text-white shadow-[0_10px_28px_-10px_rgba(244,63,94,0.55)] cursor-pointer"
+                    className="tv-focusable btn-crimson-primary inline-flex items-center justify-center gap-2 min-h-[48px] min-w-[128px] px-5 py-2.5 rounded-xl text-sm font-bold text-white cursor-pointer"
                   >
                     <span>الصفحة التالية</span>
                     <ChevronLeft className="w-4 h-4" />
@@ -2162,7 +2316,7 @@ export default function App() {
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover opacity-30 blur-md scale-105"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#07080D] via-[#07080D]/80 to-[#07080D]/60" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#050304] via-[#050304]/80 to-[#050304]/55" />
                 </div>
               )}
 
@@ -2197,14 +2351,14 @@ export default function App() {
 
                       <div className="flex-1 space-y-4">
                         <h1
-                          className="text-3xl sm:text-4xl font-bold text-white"
+                          className="text-hero-gold text-3xl sm:text-4xl font-extrabold leading-[1.35] py-0.5"
                           style={{textWrap: 'balance'}}
                         >
                           {seriesDetail.title}
                         </h1>
 
                         {seriesDetail.episodes.length > 0 && (
-                          <p className="text-sm text-amber-300 font-medium font-mono-nums">
+                          <p className="text-sm text-[#F5D393] font-medium font-mono-nums">
                             عدد الحلقات المتوفرة: {seriesDetail.episodes.length} حلقة
                           </p>
                         )}
@@ -2227,7 +2381,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleOpenMedia(seriesDetail.episodes[0])}
-                              className="tv-focusable btn-cinema-primary inline-flex items-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-white font-bold text-sm cursor-pointer shadow-lg"
+                              className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 min-h-[48px] px-6 py-3 rounded-xl text-white font-bold text-sm cursor-pointer"
                             >
                               <Play className="w-5 h-5 fill-current" />
                               <span>ابدأ من الحلقة الأولى</span>
@@ -2291,9 +2445,9 @@ export default function App() {
                                     });
                                   }
                                 }}
-                                className="tv-focusable inline-flex items-center gap-2 min-h-[48px] px-4 py-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 font-semibold text-sm cursor-pointer transition-all"
+                                className="tv-focusable inline-flex items-center gap-2 min-h-[48px] px-4 py-3 rounded-xl bg-[#F5D393]/15 hover:bg-[#F5D393]/25 border border-[#F5D393]/40 text-[#F5D393] font-semibold text-sm cursor-pointer transition-all"
                               >
-                                <Award className="w-4 h-4 text-amber-400" />
+                                <Award className="w-4 h-4 text-[#F5D393]" />
                                 <span>
                                   {cloudCuratedPicks.some((c) => c.url === seriesDetail.url)
                                     ? 'إزالة من المختارات'
@@ -2311,10 +2465,25 @@ export default function App() {
             </div>
 
             {seriesDetail && seriesDetail.episodes.length > 0 && (() => {
-              const watchedCount = seriesDetail.episodes.filter((ep) =>
+              const seasons =
+                seriesDetail.seasons && seriesDetail.seasons.length > 0
+                  ? seriesDetail.seasons
+                  : [{number: 1, label: 'الموسم 1', episodes: seriesDetail.episodes}];
+              const hasMultipleSeasons = seasons.length > 1;
+              const activeSeason =
+                selectedSeasonNum === 'all'
+                  ? null
+                  : seasons.find((s) => s.number === selectedSeasonNum) || seasons[0];
+              const displayedEpisodes = activeSeason
+                ? activeSeason.episodes
+                : seriesDetail.episodes;
+              const watchedCount = displayedEpisodes.filter((ep) =>
                 watchedUrlSet.has(ep.url),
               ).length;
-              const pct = Math.round((watchedCount / seriesDetail.episodes.length) * 100);
+              const pct =
+                displayedEpisodes.length > 0
+                  ? Math.round((watchedCount / displayedEpisodes.length) * 100)
+                  : 0;
               return (
                 <div className="max-w-[1880px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-4 border-b border-red-500/20 pb-4">
@@ -2324,9 +2493,15 @@ export default function App() {
                         className="h-6 sm:h-7 w-[3px] rounded-full bg-gradient-to-b from-[#FF2A38] to-[#99000A] shadow-[0_0_10px_rgba(255,30,45,0.8)]"
                       />
                       <div>
-                        <h2 className="text-xl sm:text-2xl font-bold text-white">جميع الحلقات</h2>
+                        <h2 className="text-xl sm:text-2xl font-bold text-white leading-[1.35]">
+                          {hasMultipleSeasons && activeSeason
+                            ? `حلقات ${activeSeason.label}`
+                            : 'جميع الحلقات'}
+                        </h2>
                         <p className="text-xs sm:text-sm text-zinc-400">
-                          اضغط على زر «تمت المشاهدة» في أي حلقة لتمييز تقدمك وحفظه تلقائياً
+                          {hasMultipleSeasons
+                            ? `${seasons.length} مواسم مفصولة ومنظمة بدون تداخل`
+                            : 'اضغط على زر «تمت المشاهدة» في أي حلقة لحفظ تقدمك تلقائياً'}
                         </p>
                       </div>
                     </div>
@@ -2339,25 +2514,111 @@ export default function App() {
                         />
                       </div>
                       <span className="text-xs sm:text-sm font-bold text-emerald-300 font-mono-nums whitespace-nowrap">
-                        {watchedCount} / {seriesDetail.episodes.length} مشاهدة
+                        {watchedCount} / {displayedEpisodes.length} مشاهدة
                       </span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
-                    {seriesDetail.episodes.map((ep, idx) => (
-                      <MediaCard
-                        key={ep.id}
-                        item={ep}
-                        onSelect={handleOpenMedia}
-                        index={idx}
-                        isWatched={watchedUrlSet.has(ep.url)}
-                        onToggleWatched={(clicked) =>
-                          toggleEpisodeWatched(clicked, seriesDetail.url)
-                        }
-                      />
-                    ))}
-                  </div>
+                  {/* Interactive Multi-Season Selector Tabs (Never Mixes Seasons or Parts!) */}
+                  {hasMultipleSeasons && (
+                    <div
+                      role="tablist"
+                      aria-label="اختيار الموسم"
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      {seasons.map((season) => {
+                        const isActive =
+                          selectedSeasonNum !== 'all' && activeSeason?.number === season.number;
+                        const sWatched = season.episodes.filter((ep) =>
+                          watchedUrlSet.has(ep.url),
+                        ).length;
+                        return (
+                          <button
+                            key={season.number}
+                            role="tab"
+                            aria-selected={isActive}
+                            type="button"
+                            onClick={() => setSelectedSeasonNum(season.number)}
+                            className={`tv-focusable inline-flex items-center gap-2 min-h-[42px] px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer active:scale-95 ${
+                              isActive
+                                ? 'nav-crimson-active text-white'
+                                : 'bg-[#14070A] border-red-500/25 text-zinc-200 hover:border-red-400/65 hover:text-white'
+                            }`}
+                          >
+                            <span>{season.label}</span>
+                            <span
+                              className={`text-[11px] font-mono-nums px-2 py-0.5 rounded-full ${
+                                isActive
+                                  ? 'bg-black/35 text-red-100'
+                                  : 'bg-white/[0.06] text-zinc-400'
+                              }`}
+                            >
+                              {sWatched > 0
+                                ? `${sWatched}/${season.episodes.length}`
+                                : `${season.episodes.length} ح`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        role="tab"
+                        aria-selected={selectedSeasonNum === 'all'}
+                        type="button"
+                        onClick={() => setSelectedSeasonNum('all')}
+                        className={`tv-focusable inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                          selectedSeasonNum === 'all'
+                            ? 'bg-[#F5D393]/20 border-[#F5D393]/70 text-[#F5D393]'
+                            : 'bg-[#14070A] border-white/15 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        <span>الكل ({seriesDetail.episodes.length})</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {selectedSeasonNum === 'all' && hasMultipleSeasons ? (
+                    <div className="space-y-8">
+                      {seasons.map((season) => (
+                        <div key={season.number} className="space-y-3.5">
+                          <h3 className="text-lg font-extrabold text-[#F5D393] flex items-center gap-2 border-r-4 border-[#FF1E2D] pr-3">
+                            <span>{season.label}</span>
+                            <span className="text-xs font-mono-nums text-zinc-400">
+                              ({season.episodes.length} حلقة)
+                            </span>
+                          </h3>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
+                            {season.episodes.map((ep, idx) => (
+                              <MediaCard
+                                key={ep.id}
+                                item={ep}
+                                onSelect={handleOpenMedia}
+                                index={idx}
+                                isWatched={watchedUrlSet.has(ep.url)}
+                                onToggleWatched={(clicked) =>
+                                  toggleEpisodeWatched(clicked, seriesDetail.url)
+                                }
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
+                      {displayedEpisodes.map((ep, idx) => (
+                        <MediaCard
+                          key={ep.id}
+                          item={ep}
+                          onSelect={handleOpenMedia}
+                          index={idx}
+                          isWatched={watchedUrlSet.has(ep.url)}
+                          onToggleWatched={(clicked) =>
+                            toggleEpisodeWatched(clicked, seriesDetail.url)
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -2374,12 +2635,12 @@ export default function App() {
                   type="button"
                   onClick={goBack}
                   aria-label="العودة"
-                  className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#10121B] border border-white/10 flex items-center justify-center text-zinc-200 hover:text-white cursor-pointer"
+                  className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#12070A] border border-white/10 hover:border-red-500/40 flex items-center justify-center text-zinc-200 hover:text-white cursor-pointer"
                 >
                   <ArrowRight className="w-5 h-5" />
                 </button>
                 <div>
-                  <h1 className="text-lg sm:text-2xl font-bold text-white">
+                  <h1 className="text-lg sm:text-2xl font-bold text-white leading-[1.35]">
                     {watchDetail?.title || view.fallbackItem?.title || 'جاري التحميل...'}
                   </h1>
                   {watchDetail?.seriesTitle && watchDetail?.seriesUrl && (
@@ -2388,7 +2649,7 @@ export default function App() {
                       onClick={() =>
                         navigateTo({kind: 'series', url: watchDetail.seriesUrl!})
                       }
-                      className="text-xs sm:text-sm text-amber-300 hover:underline mt-0.5 cursor-pointer"
+                      className="text-xs sm:text-sm text-[#F5D393] hover:underline mt-0.5 cursor-pointer"
                     >
                       عرض جميع حلقات {watchDetail.seriesTitle}
                     </button>
@@ -2402,7 +2663,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleOpenMedia(watchDetail.prevEpisode!)}
-                      className="tv-focusable btn-cinema-glass min-h-[44px] px-4 py-2 rounded-xl bg-[#10121B] border border-white/10 hover:border-white/25 text-xs sm:text-sm font-medium text-zinc-200 hover:text-white cursor-pointer whitespace-nowrap"
+                      className="tv-focusable btn-cinema-glass min-h-[44px] px-4 py-2 rounded-xl bg-[#12070A] border border-white/12 hover:border-red-500/45 text-xs sm:text-sm font-medium text-zinc-200 hover:text-white cursor-pointer whitespace-nowrap"
                     >
                       الحلقة السابقة
                     </button>
@@ -2411,7 +2672,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleOpenMedia(watchDetail.nextEpisode!)}
-                      className="tv-focusable btn-cinema-primary min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-amber-500 text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap"
+                      className="tv-focusable btn-crimson-primary min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap"
                     >
                       الحلقة التالية
                     </button>
@@ -2422,12 +2683,12 @@ export default function App() {
 
             {/* Unified Single Player Area (Stays Mounted Across Episode Switches to Keep Fullscreen!) */}
             {watchError ? (
-              <div className="w-full aspect-video rounded-2xl bg-[#10121B] border border-rose-500/30 flex flex-col items-center justify-center p-6 text-center gap-4">
+              <div className="w-full aspect-video rounded-2xl bg-[#100608] border border-red-500/30 flex flex-col items-center justify-center p-6 text-center gap-4">
                 <p className="text-base sm:text-lg font-semibold text-white">{watchError}</p>
                 <button
                   type="button"
                   onClick={() => setView({...view})}
-                  className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-bold text-sm cursor-pointer"
+                  className="btn-crimson-primary px-5 py-2.5 rounded-xl text-white font-bold text-sm cursor-pointer"
                 >
                   إعادة المحاولة
                 </button>
@@ -2478,7 +2739,7 @@ export default function App() {
 
                   {/* Story & Cast Details */}
                   {(watchDetail.story || watchDetail.cast.length > 0) && (
-                    <div className="rounded-2xl bg-[#10121B] border border-white/[0.06] p-5 sm:p-6 space-y-3">
+                    <div className="rounded-2xl bg-[#100608] border border-white/[0.08] p-5 sm:p-6 space-y-3">
                       <h2 className="text-base sm:text-lg font-bold text-white">القصة والتفاصيل</h2>
                       {watchDetail.story && (
                         <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
@@ -2577,8 +2838,8 @@ export default function App() {
 
       </main>
 
-      {/* Clean Minimal Footer with Crisp 4K Transparent Logo */}
-      <footer className="md:mr-[92px] xl:mr-0 border-t border-red-500/18 bg-[#050304] py-7 px-4 sm:px-6 lg:px-8 mb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0">
+      {/* Clean Minimal Footer with New Official Logo */}
+      <footer className="md:mr-[86px] xl:mr-[228px] border-t border-red-500/18 bg-[#050304] py-7 px-4 sm:px-6 lg:px-8 mb-[calc(5.2rem+env(safe-area-inset-bottom))] md:mb-0">
         <div className="max-w-[1880px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs sm:text-sm text-zinc-400">
           <button
             type="button"
@@ -2614,79 +2875,82 @@ export default function App() {
         </button>
       )}
 
-      {/* Mobile 6-Tab Glowing Crimson Bottom Bar */}
-      <nav
-        aria-label="التنقل السريع"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-[#070304]/96 backdrop-blur-xl border-t border-red-500/30 grid grid-cols-6 items-stretch"
-      >
-        {[
-          {
-            key: 'home',
-            label: 'الرئيسية',
-            icon: Home,
-            active: view.kind === 'home',
-            onClick: () => navigateTo({kind: 'home'}),
-          },
-          {
-            key: 'latest',
-            label: 'الحلقات',
-            icon: Clapperboard,
-            active: view.kind === 'catalog' && view.category === 'latest',
-            onClick: () =>
-              navigateTo({kind: 'catalog', category: 'latest', title: 'أحدث الحلقات', page: 1}),
-          },
-          {
-            key: 'series',
-            label: 'المسلسلات',
-            icon: Tv,
-            active: view.kind === 'catalog' && view.category === 'series',
-            onClick: () =>
-              navigateTo({kind: 'catalog', category: 'series', title: 'جميع المسلسلات', page: 1}),
-          },
-          {
-            key: 'movies',
-            label: 'الأفلام',
-            icon: Film,
-            active: view.kind === 'catalog' && view.category === 'movies',
-            onClick: () =>
-              navigateTo({kind: 'catalog', category: 'movies', title: 'الأفلام المترجمة', page: 1}),
-          },
-          {
-            key: 'favorites',
-            label: 'المفضلة',
-            icon: Heart,
-            active: view.kind === 'favorites',
-            onClick: () => navigateTo({kind: 'favorites'}),
-          },
-          {
-            key: 'download',
-            label: 'التطبيق',
-            icon: Download,
-            active: view.kind === 'download',
-            onClick: () => navigateTo({kind: 'download'}),
-          },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={tab.onClick}
-              className={`tv-focusable relative flex flex-col items-center justify-center gap-0.5 px-0.5 transition-all duration-200 active:scale-95 cursor-pointer ${
-                tab.active
-                  ? 'text-white bg-gradient-to-t from-[#6E0007]/85 via-[#B8000B]/45 to-transparent'
-                  : 'text-zinc-300 hover:text-white'
-              }`}
-            >
-              {tab.active && (
-                <span className="absolute top-0 inset-x-0 h-[2.5px] bg-[#FF1E2D] shadow-[0_0_12px_#FF1E2D]" />
-              )}
-              <Icon className={`w-5 h-5 ${tab.active ? 'text-[#FF2A38] drop-shadow-[0_0_8px_rgba(255,30,45,0.8)]' : ''}`} />
-              <span className="text-[10px] sm:text-[11px] font-bold truncate max-w-full">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile Floating Frosted Glass Bottom Navigation Bar (Matches Mobile Mockup!) */}
+      <div className="md:hidden fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] inset-x-3 z-40">
+        <nav
+          aria-label="التنقل السريع"
+          className="glass-bottom-nav rounded-[1.85rem] px-2 py-1.5 grid grid-cols-5 items-center gap-1"
+        >
+          {[
+            {
+              key: 'home',
+              label: 'الرئيسية',
+              icon: Home,
+              active: view.kind === 'home',
+              onClick: () => navigateTo({kind: 'home'}),
+            },
+            {
+              key: 'explore',
+              label: 'استكشف',
+              icon: Search,
+              active: searchOpen,
+              onClick: () => setSearchOpen(true),
+            },
+            {
+              key: 'download',
+              label: 'التطبيق',
+              icon: Download,
+              active: view.kind === 'download',
+              onClick: () => navigateTo({kind: 'download'}),
+            },
+            {
+              key: 'favorites',
+              label: 'مفضلتي',
+              icon: Heart,
+              active: view.kind === 'favorites',
+              onClick: () => navigateTo({kind: 'favorites'}),
+            },
+            {
+              key: 'profile',
+              label: cloudUser ? 'حسابي' : 'دخول',
+              icon: UserIcon,
+              active: accountMenuOpen,
+              onClick: () => {
+                if (cloudUser) {
+                  setAccountMenuOpen((o) => !o);
+                } else {
+                  void handleGoogleSignIn();
+                }
+              },
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={tab.onClick}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-2xl transition-all duration-200 active:scale-95 cursor-pointer ${
+                  tab.active
+                    ? 'text-white bg-gradient-to-t from-[#E50914]/38 to-transparent'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Icon
+                  className={`w-5 h-5 ${
+                    tab.active
+                      ? 'text-[#FF3040] drop-shadow-[0_0_10px_rgba(255,30,45,0.9)]'
+                      : ''
+                  }`}
+                />
+                <span className="text-[10px] font-bold leading-tight truncate max-w-full">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Command Search Overlay */}
       {searchOpen && (

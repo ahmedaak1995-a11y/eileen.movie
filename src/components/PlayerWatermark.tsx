@@ -171,6 +171,32 @@ export function PlayerWatermark({
 
   const textPos = logoText?.position || 'left';
   const textEffect = logoText?.effect || 'slide-left';
+  const textGlow =
+    logoText?.glowColor && /^#[0-9a-fA-F]{3,8}$/.test(logoText.glowColor.trim())
+      ? logoText.glowColor.trim()
+      : '#FF1E2D';
+  const textSpeed = Math.max(0.4, Math.min(2.5, Number(logoText?.animationSpeed ?? 1)));
+  const transitionMs = Math.round(650 / textSpeed);
+  const weightClass =
+    logoText?.fontWeight === 'black'
+      ? 'font-black'
+      : logoText?.fontWeight === 'semibold'
+        ? 'font-semibold'
+        : 'font-bold';
+  const spacingClass =
+    logoText?.letterSpacing === 'wider'
+      ? 'tracking-widest'
+      : logoText?.letterSpacing === 'wide'
+        ? 'tracking-wide'
+        : 'tracking-normal';
+  const borderClass =
+    logoText?.borderStyle === 'none'
+      ? 'border-0'
+      : logoText?.borderStyle === 'gold'
+        ? 'border border-[#F5D393]/75'
+        : logoText?.borderStyle === 'crimson'
+          ? 'border border-red-400/65'
+          : 'border border-white/18';
 
   // Position text container physically anchored right behind the logo
   const isVerticalText = textPos === 'top' || textPos === 'bottom';
@@ -188,14 +214,18 @@ export function PlayerWatermark({
       case 'slide-right':
         return 'translate3d(-110%, 0, 0)';
       case 'unfold-horizontal':
+      case 'split-curtain':
         return 'scaleX(0)';
       case 'blur-emerge':
+      case 'glass-shimmer':
         return 'translate3d(18%, 0, 0) scale(0.92)';
       case 'rise-up':
+      case 'ember-rise':
         return 'translate3d(0, 75%, 0)';
       case 'drop-down':
         return 'translate3d(0, -75%, 0)';
       case 'zoom-reveal':
+      case 'stamp-pop':
         return 'scale(0.35)';
       case 'cinema-fade':
         return 'translate3d(0, 0, 0)';
@@ -216,15 +246,19 @@ export function PlayerWatermark({
     transform: textOpen ? 'translate3d(0, 0, 0) scale(1)' : getClosedTransform(),
     filter: textOpen ? 'blur(0px)' : textEffect === 'blur-emerge' ? 'blur(8px)' : 'none',
     transformOrigin:
-      textPos === 'right'
-        ? 'left center'
-        : textPos === 'top'
-          ? 'bottom center'
-          : textPos === 'bottom'
-            ? 'top center'
-            : 'right center',
-    transition:
-      'transform 650ms cubic-bezier(0.16, 1, 0.3, 1), opacity 500ms ease, filter 500ms ease',
+      textEffect === 'split-curtain'
+        ? 'center center'
+        : textPos === 'right'
+          ? 'left center'
+          : textPos === 'top'
+            ? 'bottom center'
+            : textPos === 'bottom'
+              ? 'top center'
+              : 'right center',
+    boxShadow:
+      logoText?.bgStyle === 'transparent' ? undefined : `0 6px 22px -4px ${textGlow}99`,
+    transition: `transform ${transitionMs}ms cubic-bezier(0.16, 1, 0.3, 1), opacity ${Math.round(500 / textSpeed)}ms ease, filter ${Math.round(500 / textSpeed)}ms ease`,
+    ['--wm-glow' as string]: textGlow,
   };
 
   const textExtraAnimClass =
@@ -234,7 +268,15 @@ export function PlayerWatermark({
         ? 'wm-text-typewriter'
         : textEffect === 'letter-spread'
           ? 'wm-text-spread'
-          : '';
+          : textEffect === 'ember-rise'
+            ? 'wm-text-ember'
+            : textEffect === 'wave-float'
+              ? 'wm-text-wave'
+              : textEffect === 'neon-glow-pulse'
+                ? 'wm-text-neon'
+                : textEffect === 'stamp-pop'
+                  ? 'wm-text-stamp'
+                  : '';
 
   return (
     <div
@@ -412,7 +454,7 @@ export function PlayerWatermark({
           >
             <div
               style={textPanelStyle}
-              className={`relative overflow-hidden whitespace-nowrap rounded-xl px-3 py-1 font-bold leading-snug ${
+              className={`relative overflow-hidden whitespace-nowrap rounded-xl px-3 py-1 leading-relaxed ${weightClass} ${spacingClass} ${borderClass} ${
                 TEXT_BG_CLASSES[logoText.bgStyle || 'glass']
               } ${TEXT_SIZE_CLASSES[logoText.fontSize || 'sm']} ${
                 !isVerticalText
@@ -422,12 +464,29 @@ export function PlayerWatermark({
                   : 'text-center'
               }`}
             >
-              {textEffect === 'glow-sweep' && textOpen && (
+              {textEffect === 'filmstrip-slide' && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 inset-x-0 h-[3px] opacity-65 filmstrip-perforated-edge"
+                />
+              )}
+              {(textEffect === 'glow-sweep' || textEffect === 'glass-shimmer') && textOpen && (
                 <span
                   className="pointer-events-none absolute inset-y-0 w-10 wm-sheen-horiz"
                   style={{
                     background:
-                      'linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent)',
+                      textEffect === 'glass-shimmer'
+                        ? 'linear-gradient(90deg, transparent, rgba(255,255,255,0.52), transparent)'
+                        : `linear-gradient(90deg, transparent, ${textGlow}99, transparent)`,
+                  }}
+                />
+              )}
+              {textEffect === 'gold-sweep' && textOpen && (
+                <span
+                  className="pointer-events-none absolute inset-y-0 w-12 wm-sheen-horiz"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, transparent, rgba(245,211,147,0.68), transparent)',
                   }}
                 />
               )}

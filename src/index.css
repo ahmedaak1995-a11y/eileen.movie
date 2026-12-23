@@ -211,17 +211,38 @@
   animation: cinemaShimmer 1.6s infinite linear;
 }
 
-/* TV D-Pad & Keyboard Spatial Focus Ring (10-Foot Leanback Clarity) */
-.tv-focusable {
-  scroll-margin: 5rem;
+/* TV D-Pad & Keyboard Spatial Focus Ring (10-Foot Leanback Clarity Across Entire Site) */
+.tv-focusable,
+a[href],
+button,
+[role="button"],
+[role="tab"],
+[tabindex="0"] {
+  scroll-margin: 6rem;
+}
+
+.tv-focusable:focus-visible,
+a[href]:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: none;
+  position: relative;
+  z-index: 25;
+  box-shadow: 0 0 0 2px #050304, 0 0 0 4px #FF1E2D, 0 12px 34px -4px rgba(255, 30, 45, 0.78);
 }
 
 .tv-focusable:focus-visible {
-  outline: none;
-  position: relative;
+  transform: translate3d(0, -2px, 0) scale(1.02);
+}
+
+/* Highlight entire media card cleanly when inner button receives TV remote focus */
+.card-crimson:focus-within {
+  border-color: #FF1E2D !important;
+  box-shadow: 0 0 0 2px #050304, 0 0 0 4px #FF1E2D, 0 18px 42px -6px rgba(255, 30, 45, 0.72) !important;
+  transform: translate3d(0, -3px, 0) scale(1.03);
   z-index: 20;
-  box-shadow: 0 0 0 2px #050304, 0 0 0 4px #FF1E2D, 0 12px 34px -4px rgba(255, 30, 45, 0.72);
-  transform: translate3d(0, -2px, 0) scale(1.025);
 }
 
 /* In-Player Animated Broadcast Watermark (Compositor-Only) */
@@ -1114,6 +1135,413 @@
   animation: introTextWaveDrift 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ============================================================
+   8 Additional Creative Intro Text Effects (18 Total)
+   ============================================================ */
+@keyframes introTextGoldDust {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.94);
+    filter: blur(10px) brightness(1.4);
+    letter-spacing: 0.14em;
+  }
+  55% {
+    opacity: 1;
+    filter: blur(0px) brightness(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px) brightness(1);
+    letter-spacing: 0.01em;
+    background-position: -120% center;
+  }
+}
+
+@keyframes introTextCrimsonSlice {
+  0% {
+    opacity: 0;
+    clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+    transform: translate3d(24px, 0, 0) skewX(-6deg);
+  }
+  65% {
+    opacity: 1;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    transform: translate3d(-4px, 0, 0) skewX(2deg);
+  }
+  100% {
+    opacity: 1;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    transform: translate3d(0, 0, 0) skewX(0deg);
+  }
+}
+
+@keyframes introTextFilmstripRoll {
+  0% {
+    opacity: 0;
+    transform: perspective(600px) translate3d(0, -38px, 0) rotateX(-38deg);
+    filter: blur(6px);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(600px) translate3d(0, 4px, 0) rotateX(6deg);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(600px) translate3d(0, 0, 0) rotateX(0deg);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextMirrorReflect {
+  0% {
+    opacity: 0;
+    transform: perspective(700px) rotateY(42deg) scale(0.9);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(0deg) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextEmberRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 34px, 0) scale(0.92);
+    text-shadow: 0 0 28px rgba(255, 80, 20, 0.95), 0 0 56px rgba(229, 9, 20, 0.75);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.03);
+    text-shadow: 0 0 20px rgba(255, 110, 40, 0.85), 0 0 40px rgba(229, 9, 20, 0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    text-shadow: 0 0 14px var(--intro-glow, rgba(255, 30, 45, 0.65));
+  }
+}
+
+@keyframes introTextRoyalStamp {
+  0% {
+    opacity: 0;
+    transform: scale(2.05) rotate(-2deg);
+    filter: blur(12px);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(0.94) rotate(0.5deg);
+    filter: blur(0px);
+  }
+  80% {
+    transform: scale(1.03) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: blur(0px);
+  }
+}
+
+@keyframes introTextGlitchCinema {
+  0% {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+    text-shadow: 4px 0 0 rgba(255, 30, 45, 0.9), -4px 0 0 rgba(245, 211, 147, 0.8);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(8px, 0, 0);
+    text-shadow: -3px 0 0 rgba(255, 30, 45, 0.85), 3px 0 0 rgba(56, 189, 248, 0.65);
+  }
+  55% {
+    transform: translate3d(-3px, 0, 0);
+    text-shadow: 2px 0 0 rgba(255, 30, 45, 0.6), -2px 0 0 rgba(245, 211, 147, 0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    text-shadow: 0 4px 24px var(--intro-glow, rgba(255, 30, 45, 0.72));
+  }
+}
+
+@keyframes introTextSpotlightSweep {
+  0% {
+    opacity: 0.15;
+    transform: scale(0.96);
+    background-position: 180% center;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    background-position: -80% center;
+  }
+}
+
+.intro-fx-cinema-gold-dust {
+  opacity: 0;
+  background-image: linear-gradient(105deg, #fff8e7 10%, #f5d393 32%, #ffd77d 50%, #e0a952 68%, #fff8e7 90%);
+  background-size: 260% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: introTextGoldDust 1600ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-crimson-slice {
+  opacity: 0;
+  animation: introTextCrimsonSlice 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-filmstrip-roll {
+  opacity: 0;
+  transform-origin: center top;
+  animation: introTextFilmstripRoll 980ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-mirror-reflect {
+  opacity: 0;
+  animation: introTextMirrorReflect 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-ember-rise {
+  opacity: 0;
+  animation: introTextEmberRise 1150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-royal-stamp {
+  opacity: 0;
+  animation: introTextRoyalStamp 880ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-glitch-cinema {
+  opacity: 0;
+  animation: introTextGlitchCinema 920ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.intro-fx-spotlight-sweep {
+  opacity: 0;
+  background-image: linear-gradient(110deg, #b8b8c0 0%, #ffffff 42%, #ff9ea5 52%, #ffffff 62%, #b8b8c0 100%);
+  background-size: 280% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: introTextSpotlightSweep 1700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Additional Watermark Logo Text Effects (20 total) */
+@keyframes wmTextEmber {
+  0%, 100% { filter: drop-shadow(0 0 6px var(--wm-glow, #ff1e2d)); transform: translateY(0); }
+  50% { filter: drop-shadow(0 0 14px var(--wm-glow, #ff5522)) brightness(1.16); transform: translateY(-2px); }
+}
+@keyframes wmTextWaveFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes wmTextNeonPulse {
+  0%, 100% { text-shadow: 0 0 6px var(--wm-glow, #ff1e2d); }
+  50% { text-shadow: 0 0 16px var(--wm-glow, #ff1e2d), 0 0 28px var(--wm-glow, #ff1e2d); }
+}
+@keyframes wmTextStampPop {
+  0% { transform: scale(1.6); opacity: 0; }
+  65% { transform: scale(0.95); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.wm-text-ember { animation: wmTextEmber 2.2s ease-in-out infinite; }
+.wm-text-wave { animation: wmTextWaveFloat 2.4s ease-in-out infinite; }
+.wm-text-neon { animation: wmTextNeonPulse 2s ease-in-out infinite; }
+.wm-text-stamp { animation: wmTextStampPop 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+/* ============================================================
+   New Official Eilin Visual Identity — Filmstrip, Gold & Obsidian Glass
+   ============================================================ */
+.text-hero-gold {
+  background-image: linear-gradient(180deg, #fff3d6 0%, #f5d393 48%, #d4963f 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 26px rgba(224, 169, 82, 0.28));
+}
+
+.glass-obsidian {
+  background: linear-gradient(180deg, rgba(28, 10, 14, 0.78) 0%, rgba(12, 4, 7, 0.88) 100%);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid rgba(255, 65, 80, 0.22);
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(255, 220, 224, 0.14);
+}
+
+.glass-bottom-nav {
+  background: linear-gradient(180deg, rgba(32, 10, 15, 0.88) 0%, rgba(14, 4, 8, 0.94) 100%);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(255, 90, 105, 0.28);
+  box-shadow:
+    0 18px 42px -10px rgba(0, 0, 0, 0.92),
+    0 0 26px -12px rgba(229, 9, 20, 0.52),
+    inset 0 1px 0 rgba(255, 220, 224, 0.22);
+}
+
+.tv-sidebar-glass {
+  background:
+    radial-gradient(120% 55% at 50% 0%, rgba(229, 9, 20, 0.28) 0%, rgba(18, 6, 9, 0.88) 55%, rgba(8, 3, 5, 0.94) 100%);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border-left: 1px solid rgba(255, 70, 82, 0.26);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.72), inset 1px 0 0 rgba(255, 210, 215, 0.12);
+}
+
+/* Signature Cinema Filmstrip Perforated Band */
+.filmstrip-band {
+  position: relative;
+  background: linear-gradient(180deg, rgba(18, 12, 14, 0.95) 0%, rgba(10, 5, 7, 0.98) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 26px;
+  padding-bottom: 26px;
+}
+
+.filmstrip-band::before,
+.filmstrip-band::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 12px;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 12px,
+    rgba(255, 255, 255, 0.2) 12px,
+    rgba(255, 255, 255, 0.2) 28px,
+    transparent 28px,
+    transparent 44px
+  );
+}
+
+.filmstrip-band::before { top: 7px; }
+.filmstrip-band::after { bottom: 7px; }
+
+/* Signature Filmstrip Ribbon Badge */
+.filmstrip-ribbon {
+  position: relative;
+  background: linear-gradient(90deg, rgba(120, 0, 10, 0.92), rgba(229, 9, 20, 0.95), rgba(120, 0, 10, 0.92));
+  border-top: 2px dashed rgba(255, 235, 235, 0.65);
+  border-bottom: 2px dashed rgba(255, 235, 235, 0.65);
+  box-shadow: 0 6px 24px -4px rgba(229, 9, 20, 0.72), inset 0 0 10px rgba(0, 0, 0, 0.35);
+}
+
+/* Signature Top Trending Numeral */
+.trending-rank-num {
+  font-family: var(--font-mono), ui-sans-serif, system-ui;
+  font-weight: 800;
+  line-height: 0.92;
+  color: rgba(255, 255, 255, 0.92);
+  -webkit-text-stroke: 1.5px rgba(255, 50, 68, 0.72);
+  text-shadow: 0 6px 22px rgba(229, 9, 20, 0.62), 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+
+/* Glowing Red Filmstrip Frame on TV D-Pad Focus & Hover */
+.filmstrip-card-accent {
+  position: relative;
+}
+.filmstrip-card-accent:focus-within,
+.filmstrip-card-accent:hover {
+  box-shadow:
+    0 0 0 2px rgba(255, 42, 56, 0.95),
+    0 0 28px -2px rgba(255, 30, 45, 0.78),
+    0 18px 36px -12px rgba(0, 0, 0, 0.92);
+}
+
+.filmstrip-perforated-edge {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 6px,
+    rgba(255, 255, 255, 0.8) 6px,
+    rgba(255, 255, 255, 0.8) 12px,
+    transparent 12px,
+    transparent 18px
+  );
+}
+
+/* Hero Framed Filmstrip Corners */
+.hero-filmstrip-corner {
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.14) 8px,
+    transparent 8px,
+    transparent 16px
+  );
+}
+
+/* ============================================================
+   Responsive Artplayer Controls (Phones, Tablets, Desktops & TVs)
+   ============================================================ */
+.art-video-player {
+  --art-padding: 10px;
+  font-family: var(--font-sans) !important;
+}
+
+.art-video-player .art-bottom {
+  background-image: linear-gradient(to top, rgba(5, 3, 4, 0.92), rgba(5, 3, 4, 0.45) 55%, transparent) !important;
+  padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
+}
+
+.art-video-player .art-control {
+  transition: transform 150ms ease, color 150ms ease;
+}
+
+.art-video-player .art-setting-panel {
+  border-radius: 14px !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(16, 6, 8, 0.94) !important;
+  backdrop-filter: blur(12px) !important;
+}
+
+/* Phones */
+@media (max-width: 640px) {
+  .art-video-player {
+    --art-control-height: 36px;
+    --art-control-icon-size: 20px;
+  }
+  .art-video-player .art-control-time {
+    font-size: 11px !important;
+  }
+  .art-video-player .art-setting-panel {
+    max-width: calc(100vw - 24px) !important;
+    max-height: 62% !important;
+  }
+}
+
+/* Tablets (Portrait & Landscape) */
+@media (min-width: 641px) and (max-width: 1199px) {
+  .art-video-player {
+    --art-control-height: 44px;
+    --art-control-icon-size: 24px;
+  }
+}
+
+/* Desktops & 10-Foot Smart TV / Android TV */
+@media (min-width: 1200px) {
+  .art-video-player {
+    --art-control-height: 48px;
+    --art-control-icon-size: 26px;
+    --art-progress-height: 5px;
+    --art-indicator-size: 16px;
+  }
+  .art-video-player .art-control-time {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1145,6 +1573,10 @@
   .wm-text-marquee,
   .wm-text-typewriter,
   .wm-text-spread,
+  .wm-text-ember,
+  .wm-text-wave,
+  .wm-text-neon,
+  .wm-text-stamp,
   .intro-fx-word-cascade,
   .intro-fx-typewriter-cinema,
   .intro-fx-blur-emerge,
@@ -1154,7 +1586,15 @@
   .intro-fx-zoom-impact,
   .intro-fx-rise-dramatic,
   .intro-fx-letter-spread,
-  .intro-fx-wave-drift {
+  .intro-fx-wave-drift,
+  .intro-fx-cinema-gold-dust,
+  .intro-fx-crimson-slice,
+  .intro-fx-filmstrip-roll,
+  .intro-fx-mirror-reflect,
+  .intro-fx-ember-rise,
+  .intro-fx-royal-stamp,
+  .intro-fx-glitch-cinema,
+  .intro-fx-spotlight-sweep {
     animation: none !important;
   }
   .animate-splash-word,
@@ -1166,7 +1606,15 @@
   .intro-fx-zoom-impact,
   .intro-fx-rise-dramatic,
   .intro-fx-letter-spread,
-  .intro-fx-wave-drift {
+  .intro-fx-wave-drift,
+  .intro-fx-cinema-gold-dust,
+  .intro-fx-crimson-slice,
+  .intro-fx-filmstrip-roll,
+  .intro-fx-mirror-reflect,
+  .intro-fx-ember-rise,
+  .intro-fx-royal-stamp,
+  .intro-fx-glitch-cinema,
+  .intro-fx-spotlight-sweep {
     opacity: 1 !important;
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;

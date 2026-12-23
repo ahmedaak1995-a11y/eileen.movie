@@ -15,6 +15,10 @@ interface CarouselRowProps {
   immediate?: boolean;
   watchedSet?: Set<string>;
   onToggleWatched?: (item: MediaItem) => void;
+  filmstripBand?: boolean;
+  ranked?: boolean;
+  landscape?: boolean;
+  filmstripFocus?: boolean;
 }
 
 export function CarouselRow({
@@ -28,6 +32,10 @@ export function CarouselRow({
   immediate = false,
   watchedSet,
   onToggleWatched,
+  filmstripBand = false,
+  ranked = false,
+  landscape = false,
+  filmstripFocus = true,
 }: CarouselRowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -41,21 +49,53 @@ export function CarouselRow({
 
   if (items.length === 0) return null;
 
+  const track = (
+    <div
+      ref={scrollRef}
+      data-tv-row="true"
+      className="flex items-stretch gap-3 sm:gap-3.5 lg:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 scroll-smooth snap-x snap-proximity max-w-[1880px] mx-auto"
+    >
+      {items.slice(0, ranked ? 10 : 18).map((item, idx) => (
+        <div
+          key={item.id}
+          className={
+            landscape
+              ? 'snap-start w-[62vw] sm:w-[40vw] md:w-[30vw] lg:w-[23vw] xl:w-[19vw] max-w-[300px] min-w-[205px] shrink-0'
+              : 'snap-start w-[40vw] sm:w-[27vw] md:w-[21vw] lg:w-[16vw] xl:w-[13.5vw] 2xl:w-[11.8vw] max-w-[235px] min-w-[140px] shrink-0'
+          }
+        >
+          <MediaCard
+            item={item}
+            onSelect={onSelect}
+            index={idx}
+            isWatched={watchedSet?.has(item.url)}
+            onToggleWatched={onToggleWatched}
+            rank={ranked ? idx + 1 : undefined}
+            landscape={landscape}
+            filmstripFocus={filmstripFocus}
+          />
+        </div>
+      ))}
+    </div>
+  );
+
   return (
-    <RevealSection immediate={immediate} className="space-y-3.5 sm:space-y-4">
+    <RevealSection immediate={immediate} className="space-y-3 sm:space-y-4">
       <div className="flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 max-w-[1880px] mx-auto">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
             aria-hidden="true"
-            className="h-6 sm:h-7 w-[3px] rounded-full bg-gradient-to-b from-[#FF2A38] to-[#99000A] shadow-[0_0_10px_rgba(255,30,45,0.8)] shrink-0"
+            className="h-6 sm:h-7 w-[3px] rounded-full bg-gradient-to-b from-[#FF2A38] via-[#E50914] to-[#99000A] shadow-[0_0_12px_rgba(255,30,45,0.85)] shrink-0"
           />
-          {icon && <span className="text-red-400 shrink-0 flex items-center">{icon}</span>}
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-xl lg:text-2xl font-bold text-white tracking-tight truncate">
+          {icon && <span className="text-[#FF2A38] shrink-0 flex items-center">{icon}</span>}
+          <div className="min-w-0 overflow-visible">
+            <h2 className="text-base sm:text-xl lg:text-2xl font-bold text-white leading-[1.35] tracking-tight truncate pb-0.5">
               {title}
             </h2>
             {subtitle && (
-              <p className="hidden sm:block text-xs text-zinc-400 mt-0.5 truncate">{subtitle}</p>
+              <p className="hidden sm:block text-xs text-zinc-400 leading-relaxed mt-0.5 truncate">
+                {subtitle}
+              </p>
             )}
           </div>
         </div>
@@ -65,7 +105,7 @@ export function CarouselRow({
             <button
               type="button"
               onClick={onViewAll}
-              className="tv-focusable btn-crimson-primary inline-flex items-center gap-1 min-h-[34px] sm:min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-full bg-gradient-to-l from-[#E50914] to-[#B0000B] border border-red-400/35 text-xs sm:text-[13px] font-bold text-white shadow-[0_6px_18px_-4px_rgba(229,9,20,0.68)] whitespace-nowrap shrink-0 cursor-pointer"
+              className="tv-focusable btn-crimson-primary inline-flex items-center gap-1 min-h-[34px] sm:min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-full bg-gradient-to-l from-[#E50914] to-[#A0000A] border border-red-400/40 text-xs sm:text-[13px] font-bold text-white shadow-[0_6px_18px_-4px_rgba(229,9,20,0.68)] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className="sm:hidden">المزيد</span>
               <span className="hidden sm:inline">{viewAllLabel}</span>
@@ -94,25 +134,11 @@ export function CarouselRow({
         </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="flex items-stretch gap-3 sm:gap-3.5 lg:gap-4 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-8 pb-2 scroll-smooth snap-x snap-proximity max-w-[1880px] mx-auto"
-      >
-        {items.slice(0, 18).map((item, idx) => (
-          <div
-            key={item.id}
-            className="snap-start w-[40vw] sm:w-[27vw] md:w-[21vw] lg:w-[16vw] xl:w-[13.5vw] 2xl:w-[11.8vw] max-w-[235px] min-w-[140px] shrink-0"
-          >
-            <MediaCard
-              item={item}
-              onSelect={onSelect}
-              index={idx}
-              isWatched={watchedSet?.has(item.url)}
-              onToggleWatched={onToggleWatched}
-            />
-          </div>
-        ))}
-      </div>
+      {filmstripBand ? (
+        <div className="filmstrip-band">{track}</div>
+      ) : (
+        track
+      )}
     </RevealSection>
   );
 }

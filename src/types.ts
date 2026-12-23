@@ -12,9 +12,17 @@ export interface MediaItem {
   seriesSlug?: string;
   pickReason?: 'latest' | 'daily';
   description?: string;
+  season?: number;
+  seasonLabel?: string;
   isCustom?: boolean;
   sourceId?: string;
   sourceName?: string;
+}
+
+export interface SeriesSeason {
+  number: number;
+  label: string;
+  episodes: MediaItem[];
 }
 
 export interface WatchServer {
@@ -45,6 +53,7 @@ export interface SeriesDetail {
   story: string;
   cast: string[];
   episodes: MediaItem[];
+  seasons?: SeriesSeason[];
 }
 
 export interface WatchDetail {
@@ -119,7 +128,15 @@ export type IntroTextEffect =
   | 'zoom-impact'
   | 'rise-dramatic'
   | 'letter-spread'
-  | 'wave-drift';
+  | 'wave-drift'
+  | 'cinema-gold-dust'
+  | 'crimson-slice'
+  | 'filmstrip-roll'
+  | 'mirror-reflect'
+  | 'ember-rise'
+  | 'royal-stamp'
+  | 'glitch-cinema'
+  | 'spotlight-sweep';
 
 export type LogoTextEffectId =
   | 'slide-left'
@@ -133,7 +150,15 @@ export type LogoTextEffectId =
   | 'typewriter'
   | 'marquee-loop'
   | 'cinema-fade'
-  | 'letter-spread';
+  | 'letter-spread'
+  | 'filmstrip-slide'
+  | 'neon-glow-pulse'
+  | 'gold-sweep'
+  | 'split-curtain'
+  | 'ember-rise'
+  | 'wave-float'
+  | 'stamp-pop'
+  | 'glass-shimmer';
 
 export interface LogoTextConfig {
   enabled: boolean;
@@ -146,6 +171,11 @@ export interface LogoTextConfig {
   textColor: string;
   bgStyle: 'glass' | 'crimson' | 'transparent';
   fontSize: 'sm' | 'md' | 'lg';
+  glowColor?: string;
+  animationSpeed?: number;
+  letterSpacing?: 'normal' | 'wide' | 'wider';
+  fontWeight?: 'semibold' | 'bold' | 'black';
+  borderStyle?: 'none' | 'subtle' | 'crimson' | 'gold';
 }
 
 export interface SiteSettings {
@@ -157,6 +187,10 @@ export interface SiteSettings {
   introSubtitle: string;
   introEffect?: IntroEffect;
   introTextEffect?: IntroTextEffect;
+  introTitleEffect?: IntroTextEffect;
+  introGlowColor?: string;
+  introTextSize?: 'sm' | 'md' | 'lg';
+  introShowFilmstrip?: boolean;
   introVideoUrl?: string;
   heroRotateMs: number;
   autoPlayNextEpisode: boolean;
@@ -173,6 +207,7 @@ export interface SiteSettings {
   serverOrder: string[];
   externalAppBanner: string;
   appDownloadUrl?: string;
+  configUpdatedAt?: number;
 }
 
 export interface CustomServerEntry {

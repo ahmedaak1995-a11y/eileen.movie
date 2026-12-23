@@ -228,23 +228,60 @@ export interface LogoTextEffectDef {
     | 'typewriter'
     | 'marquee-loop'
     | 'cinema-fade'
-    | 'letter-spread';
+    | 'letter-spread'
+    | 'filmstrip-slide'
+    | 'neon-glow-pulse'
+    | 'gold-sweep'
+    | 'split-curtain'
+    | 'ember-rise'
+    | 'wave-float'
+    | 'stamp-pop'
+    | 'glass-shimmer';
   name: string;
 }
 
 export const LOGO_TEXT_EFFECTS: LogoTextEffectDef[] = [
   {id: 'slide-left', name: 'انزلاق من خلف الشعار لليسار'},
   {id: 'slide-right', name: 'انزلاق من خلف الشعار لليمين'},
-  {id: 'unfold-horizontal', name: 'فتح أفقي تدريجي من خلف الشعار'},
+  {id: 'unfold-horizontal', name: 'فتح أفقي تدريجي'},
   {id: 'blur-emerge', name: 'انبثاق ضبابي سينمائي'},
-  {id: 'glow-sweep', name: 'كشف مع بريق قرمزي'},
-  {id: 'rise-up', name: 'صعود هادئ من أسفل الشعار'},
-  {id: 'drop-down', name: 'نزول ناعم من أعلى الشعار'},
-  {id: 'zoom-reveal', name: 'توسّع بؤري من خلف الشعار'},
+  {id: 'glow-sweep', name: 'بريق قرمزي متحرك'},
+  {id: 'rise-up', name: 'صعود هادئ من الأسفل'},
+  {id: 'drop-down', name: 'نزول ناعم من الأعلى'},
+  {id: 'zoom-reveal', name: 'توسّع بؤري من الخلف'},
   {id: 'typewriter', name: 'كتابة حرفية سينمائية'},
   {id: 'marquee-loop', name: 'شريط متدفق مستمر'},
   {id: 'cinema-fade', name: 'تلاشي سينمائي ناعم'},
   {id: 'letter-spread', name: 'تباعد أحرف فخم'},
+  {id: 'filmstrip-slide', name: 'شريط سينمائي منزلق'},
+  {id: 'neon-glow-pulse', name: 'نبض نيون متوهج'},
+  {id: 'gold-sweep', name: 'مسح ذهبي ملكي'},
+  {id: 'split-curtain', name: 'كشف ستارة مزدوجة'},
+  {id: 'ember-rise', name: 'صعود جمر متقد'},
+  {id: 'wave-float', name: 'تموّج عائم أنيق'},
+  {id: 'stamp-pop', name: 'ختم سينمائي بارز'},
+  {id: 'glass-shimmer', name: 'لمعان زجاجي فاخر'},
+];
+
+export const INTRO_TEXT_EFFECTS: Array<{id: string; name: string}> = [
+  {id: 'word-cascade', name: 'تتابع كلمات سينمائي'},
+  {id: 'cinema-gold-dust', name: 'غبار ذهبي ملكي'},
+  {id: 'gold-shimmer', name: 'بريق ذهبي متسلل'},
+  {id: 'crimson-slice', name: 'قطع قرمزي حاد'},
+  {id: 'filmstrip-roll', name: 'دوران شريط سينمائي'},
+  {id: 'spotlight-sweep', name: 'مسح كشاف ضوئي'},
+  {id: 'ember-rise', name: 'صعود جمر متوهج'},
+  {id: 'royal-stamp', name: 'ختم ملكي ثلاثي الأبعاد'},
+  {id: 'mirror-reflect', name: 'التفاف مرآتي أنيق'},
+  {id: 'glitch-cinema', name: 'وميض تشويش سينمائي'},
+  {id: 'typewriter-cinema', name: 'كتابة حرفية سريعة'},
+  {id: 'blur-emerge', name: 'انبثاق من الضباب'},
+  {id: 'split-curtain', name: 'انفتاح ستارة من الوسط'},
+  {id: 'neon-pulse', name: 'نبض نيون قرمزي'},
+  {id: 'zoom-impact', name: 'ضربة زوم درامية'},
+  {id: 'rise-dramatic', name: 'صعود منظور ثلاثي'},
+  {id: 'letter-spread', name: 'تباعد أحرف فخم'},
+  {id: 'wave-drift', name: 'انسياب موجي ناعم'},
 ];
 
 export function buildLogoImgAnimStyle(

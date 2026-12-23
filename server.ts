@@ -23,6 +23,7 @@ import {
   scrapeExternalSeriesDetail,
   scrapeExternalWatchEmbeds,
 } from './server/externalSources.ts';
+import {groupEpisodesBySeason} from './server/seasonHelper.ts';
 import {
   addOrUpdateCuratedItem,
   bumpPlatformRevision,
@@ -42,6 +43,7 @@ import {
   getPermanentApiKeyMeta,
   getPlatformRevision,
   getSiteSettings,
+  getSiteSettingsUpdatedAt,
   hydrateFromCloudDatabase,
   incrementLiveAndroidClients,
   markAutomationJobRunning,
@@ -171,9 +173,10 @@ function isAllowedQesehUrl(rawUrl: string): boolean {
 function canonicalUrl(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+    const normHost = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^qesen\.net$/, 'qeseh.net');
+    return `${u.protocol}//${normHost}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();
   } catch {
-    return rawUrl.replace(/\/+$/, '');
+    return rawUrl.replace(/\/+$/, '').toLowerCase();
   }
 }
 
@@ -251,9 +254,68 @@ function normalizeUrl(href?: string): string {
 }
 
 function inferTypeFromUrl(url: string): 'episode' | 'series' | 'movie' {
-  if (url.includes('/movies/')) return 'movie';
-  if (url.includes('/yeni-show/')) return 'series';
+  const lower = url.toLowerCase();
+  if (lower.includes('/movies/') || lower.includes('/film/') || lower.includes('/movie/')) return 'movie';
+  if (lower.includes('/yeni-show/') || lower.includes('/series/') || lower.includes('/show/')) return 'series';
   return 'episode';
+}
+
+function toWesternDigitsServer(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+function detectMaxPageNumber(html: string): number {
+  let maxPage = 1;
+  for (const m of html.matchAll(/\/page\/(\d+)\//gi)) {
+    const num = Number(m[1]);
+    if (Number.isFinite(num) && num > maxPage) {
+      maxPage = num;
+    }
+  }
+  return maxPage;
+}
+
+async function fetchPaginatedArticles(
+  basePath: string,
+  maxPagesLimit: number,
+  concurrency = 4,
+): Promise<{items: MediaItem[]; pagesFetched: number}> {
+  const firstUrl = basePath.startsWith('http') ? basePath : `${BASE_URL}${basePath}`;
+  const cleanFirst = firstUrl.endsWith('/') ? firstUrl : `${firstUrl}/`;
+  const firstHtml = await fetchTextWithRetry(cleanFirst, {'Referer': `${BASE_URL}/`}, 2, 11000);
+  const items: MediaItem[] = [...parseArticles(firstHtml)];
+  const seen = new Set(items.map((i) => canonicalUrl(i.url)));
+
+  const discoveredMax = Math.min(detectMaxPageNumber(firstHtml), maxPagesLimit);
+  const extraPages: number[] = [];
+  for (let p = 2; p <= discoveredMax; p++) {
+    extraPages.push(p);
+  }
+
+  let pagesFetched = 1;
+  for (let i = 0; i < extraPages.length; i += concurrency) {
+    const batch = extraPages.slice(i, i + concurrency);
+    const results = await Promise.allSettled(
+      batch.map((p) =>
+        fetchTextWithRetry(`${cleanFirst}page/${p}/`, {'Referer': cleanFirst}, 1, 10000),
+      ),
+    );
+    for (const r of results) {
+      if (r.status !== 'fulfilled') continue;
+      pagesFetched += 1;
+      for (const item of parseArticles(r.value)) {
+        const canon = canonicalUrl(item.url);
+        if (!seen.has(canon)) {
+          seen.add(canon);
+          items.push(item);
+        }
+      }
+    }
+  }
+
+  return {items, pagesFetched};
 }
 
 function parseArticles(html: string): MediaItem[] {
@@ -261,39 +323,56 @@ function parseArticles(html: string): MediaItem[] {
   const items: MediaItem[] = [];
   const seen = new Set<string>();
 
-  $('article.post, article.postEp, .block-post').each((_, el) => {
+  $('article.post, article.postEp, .block-post, .posterThumb, .smallPoster, article').each((_, el) => {
     const root = $(el);
-    const link = root.is('a') ? root : root.find('a').first();
+    const link = root.is('a') ? root : root.find('a[href]').first();
     const rawHref = link.attr('href') || '';
     if (!rawHref) return;
     const url = normalizeUrl(rawHref);
     if (!url || !isAllowedQesehUrl(url)) return;
+    if (/\/(category|tag|author|page\/\d+|wp-admin|wp-login|login|register|feed)\/?/i.test(url) && !/\/category\/alarshif/.test(url)) {
+      return;
+    }
     const canon = canonicalUrl(url);
     if (seen.has(canon)) return;
 
     const rawTitle =
-      root.find('.title').first().text().trim() ||
+      root.find('.title, .Title, h2, h3, h4').first().text().trim() ||
       link.attr('title')?.replace(/\s*-\s*قصة عشق\s*$/i, '').trim() ||
+      root.find('img').first().attr('alt')?.trim() ||
       '';
-    if (!rawTitle) return;
+    if (!rawTitle || rawTitle.length < 2) return;
 
     const imgEl = root.find('img').first();
+    const srcset = imgEl.attr('data-srcset') || imgEl.attr('srcset') || '';
+    const lastSrcset = srcset
+      ? srcset.split(',').map((s) => s.trim().split(/\s+/)[0]).filter(Boolean).pop() || ''
+      : '';
     const rawPoster =
       extractBgUrl(root.find('.imgBg').attr('style')) ||
       extractBgUrl(root.find('.imgSer').attr('style')) ||
       root.find('.imgBg').attr('data-src') ||
       root.find('.imgBg').attr('data-bg') ||
+      root.find('.imgBg').attr('data-img') ||
       root.find('.imgSer').attr('data-src') ||
+      root.find('.imgSer').attr('data-img') ||
+      imgEl.attr('data-img') ||
       imgEl.attr('data-src') ||
       imgEl.attr('data-lazy-src') ||
       imgEl.attr('data-original') ||
+      lastSrcset ||
       imgEl.attr('src') ||
       '';
     const poster = rawPoster ? normalizeUrl(rawPoster) : '';
 
     const epNumSpans = root.find('.episodeNum span');
-    const episodeNumber = epNumSpans.length >= 2 ? epNumSpans.eq(1).text().trim() : undefined;
-    const badge = root.find('.ribbon').first().text().trim() || undefined;
+    let episodeNumber =
+      epNumSpans.length >= 2 ? toWesternDigitsServer(epNumSpans.eq(1).text().trim()) : undefined;
+    if (!episodeNumber) {
+      const m = toWesternDigitsServer(`${rawTitle} ${url}`).match(/(?:الحلقة|الحلقه|episode|ep[-_]?)\s*(\d{1,4})/i);
+      if (m) episodeNumber = m[1];
+    }
+    const badge = root.find('.ribbon, .badge').first().text().trim() || undefined;
     const type = inferTypeFromUrl(url);
 
     seen.add(canon);
@@ -323,18 +402,24 @@ function decodeBase64Json(b64: string): Record<string, unknown> | null {
 
 function getServerMeta(name: string): {label: string; priority: number; kind: WatchServer['kind']} {
   const key = name.trim().toLowerCase();
-  if (key === 'arab hd') return {label: 'Arab HD · بث مباشر', priority: 1, kind: 'hls-capable'};
-  if (key === 'estream') return {label: 'estream · فائق السرعة', priority: 2, kind: 'hls-capable'};
-  if (key === 'express') return {label: 'Express · بث مباشر MP4', priority: 3, kind: 'mp4-capable'};
-  if (key === 'red hd') return {label: 'Red HD · جودة عالية', priority: 4, kind: 'hls-capable'};
-  if (key === 'ok') return {label: 'OK.ru · مشغل مستقر', priority: 5, kind: 'embed'};
-  if (key === 'dailymotion') return {label: 'Dailymotion · مشغل بديل', priority: 6, kind: 'embed'};
-  if (key === 'box') return {label: 'Box HD · سيرفر إضافي', priority: 7, kind: 'hls-capable'};
-  if (key === 'now') return {label: 'Extream · سيرفر إضافي', priority: 8, kind: 'hls-capable'};
-  if (key === 'pro hd') return {label: 'Pro HD · سيرفر إضافي', priority: 9, kind: 'hls-capable'};
-  if (key === 'pro') return {label: 'Pro · سيرفر إضافي', priority: 10, kind: 'embed'};
-  if (key === 'facebook') return {label: 'Videas · مشغل سريع', priority: 11, kind: 'embed'};
+  if (key === 'arab hd' || key === 'arabhd') return {label: 'Arab HD · بث مباشر', priority: 1, kind: 'hls-capable'};
+  if (key === 'estream' || key === 'arabveturk') return {label: 'estream · فائق السرعة', priority: 2, kind: 'hls-capable'};
+  if (key === 'express' || key === 'mail.ru' || key === 'mailru') return {label: 'Express · بث مباشر MP4', priority: 3, kind: 'mp4-capable'};
+  if (key === 'red hd' || key === 'redhd' || key === 'iplayerhls') return {label: 'Red HD · جودة عالية', priority: 4, kind: 'hls-capable'};
+  if (key === 'ok' || key === 'ok.ru' || key === 'okru') return {label: 'OK.ru · مشغل مستقر', priority: 5, kind: 'hls-capable'};
+  if (key === 'dailymotion' || key === 'daily') return {label: 'Dailymotion · مشغل بديل', priority: 6, kind: 'embed'};
+  if (key === 'box' || key === 'youdboox') return {label: 'Box HD · سيرفر إضافي', priority: 7, kind: 'hls-capable'};
+  if (key === 'now' || key === 'extreamnow') return {label: 'Extream · سيرفر إضافي', priority: 8, kind: 'hls-capable'};
+  if (key === 'pro hd' || key === 'prohd') return {label: 'Pro HD · سيرفر إضافي', priority: 9, kind: 'hls-capable'};
+  if (key === 'pro' || key === 'upns') return {label: 'Pro · سيرفر إضافي', priority: 10, kind: 'embed'};
+  if (key === 'facebook' || key === 'videas') return {label: 'Videas · مشغل سريع', priority: 11, kind: 'embed'};
   if (key === 'youtube' || key === 'youtube_in') return {label: 'YouTube · مشغل', priority: 12, kind: 'embed'};
+  if (key === 'vidmoly') return {label: 'Vidmoly · سيرفر بديل', priority: 13, kind: 'hls-capable'};
+  if (key === 'vk') return {label: 'VK · مشغل بديل', priority: 14, kind: 'embed'};
+  if (key === 'uqload') return {label: 'Uqload · سيرفر بديل', priority: 15, kind: 'mp4-capable'};
+  if (key === 'streamwish' || key === 'filemoon' || key === 'voe' || key === 'doodstream' || key === 'mixdrop' || key === 'streamtape' || key === 'sibnet' || key === 'rutube') {
+    return {label: `${name} · مشغل بديل`, priority: 16, kind: 'embed'};
+  }
   return {label: name, priority: 20, kind: 'embed'};
 }
 
@@ -448,7 +533,24 @@ function extractStreamCandidates(html: string, embedUrl: string): StreamCandidat
     addHls(m[0]);
   }
 
-  // 4. Match MP4 links (absolute or protocol-relative)
+  // 4. Decode any inline `atob("...")` base64-wrapped stream URLs used by legacy/obfuscated embeds
+  for (const m of target.matchAll(/atob\(\s*['"]([A-Za-z0-9+/=]{16,})['"]\s*\)/g)) {
+    try {
+      const dec = Buffer.from(m[1], 'base64').toString('utf8');
+      if (/\.m3u8/i.test(dec)) addHls(dec);
+      else if (/\.mp4/i.test(dec)) addMp4(dec);
+    } catch {
+      // Ignore malformed base64
+    }
+  }
+
+  // 5. Match explicit `file: "..."` / `src: "..."` / `hlsManifestUrl: "..."` keys
+  for (const m of target.matchAll(/["']?(?:file|hlsManifestUrl|source|src)["']?\s*[:=]\s*["']([^"'\s]+\.(?:m3u8|mp4)(?:\?[^"'\s]*)?)["']/gi)) {
+    if (/\.m3u8/i.test(m[1])) addHls(m[1]);
+    else addMp4(m[1]);
+  }
+
+  // 6. Match MP4 links (absolute or protocol-relative)
   for (const m of target.matchAll(/(?:https?:)?\/\/[^"'\s<>]+\.mp4(?:\?[^"'\s<>]*)?/gi)) {
     addMp4(m[0]);
   }
@@ -502,70 +604,79 @@ async function resolveWatchServer(
   return coalesce(cacheKey, async () => {
 
   const buildEmbedUrl = (): {embedUrl: string; referer: string; canUnpack: boolean} => {
-    if (key === 'arab hd') {
+    // Never double-wrap when legacy/external episodes already store a full URL
+    if (/^https?:\/\//i.test(id)) {
+      const canTryUnpack = /arabhd|arabveturk|iplayerhls|youdboox|extreamnow|larhu|vidmoly|uqload/i.test(id);
+      return {
+        embedUrl: id,
+        referer: `${BASE_URL}/`,
+        canUnpack: canTryUnpack,
+      };
+    }
+    if (key === 'arab hd' || key === 'arabhd') {
       return {
         embedUrl: `https://arabhd.onl/embed-${id}.html`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'estream') {
+    if (key === 'estream' || key === 'arabveturk') {
       return {
         embedUrl: `https://arabveturk.com/embed-${id}.html`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'red hd') {
+    if (key === 'red hd' || key === 'redhd' || key === 'iplayerhls') {
       return {
         embedUrl: `https://iplayerhls.com/e/${id}`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'box') {
+    if (key === 'box' || key === 'youdboox') {
       return {
         embedUrl: `https://youdboox.com/embed-${id}.html`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'now') {
+    if (key === 'now' || key === 'extreamnow') {
       return {
         embedUrl: `https://extreamnow.org/embed-${id}.html`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'pro hd') {
+    if (key === 'pro hd' || key === 'prohd') {
       return {
         embedUrl: `https://w.larhu.website/play.php?id=${id}`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: true,
       };
     }
-    if (key === 'pro') {
+    if (key === 'pro' || key === 'upns') {
       return {
         embedUrl: `https://mdna.upns.online/#${id}`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: false,
       };
     }
-    if (key === 'facebook') {
+    if (key === 'facebook' || key === 'videas') {
       return {
         embedUrl: `https://app.videas.fr/embed/media/${id}`,
-        referer: 'https://qesen.net/',
+        referer: `${BASE_URL}/`,
         canUnpack: false,
       };
     }
-    if (key === 'ok') {
+    if (key === 'ok' || key === 'ok.ru' || key === 'okru') {
       return {
         embedUrl: `https://ok.ru/videoembed/${id}?autoplay=1&nochat=1`,
         referer: 'https://ok.ru/',
         canUnpack: false,
       };
     }
-    if (key === 'dailymotion') {
+    if (key === 'dailymotion' || key === 'daily') {
       return {
         embedUrl: `https://www.dailymotion.com/embed/video/${id}?autoplay=1&ui-logo=0&sharing-enable=0&queue-enable=false`,
         referer: 'https://www.dailymotion.com/',
@@ -579,7 +690,28 @@ async function resolveWatchServer(
         canUnpack: false,
       };
     }
-    if (key === 'express') {
+    if (key === 'vidmoly') {
+      return {
+        embedUrl: `https://vidmoly.to/embed-${id}.html`,
+        referer: 'https://vidmoly.to/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'uqload') {
+      return {
+        embedUrl: `https://uqload.to/embed-${id}.html`,
+        referer: 'https://uqload.to/',
+        canUnpack: true,
+      };
+    }
+    if (key === 'vk') {
+      return {
+        embedUrl: `https://vk.com/video_ext.php?oid=${id}`,
+        referer: 'https://vk.com/',
+        canUnpack: false,
+      };
+    }
+    if (key === 'express' || key === 'mail.ru' || key === 'mailru') {
       return {
         embedUrl: id,
         referer: 'https://cloud.mail.ru/',
@@ -587,8 +719,8 @@ async function resolveWatchServer(
       };
     }
     return {
-      embedUrl: id.startsWith('http') ? id : `https://ok.ru/videoembed/${id}`,
-      referer: 'https://qesen.net/',
+      embedUrl: `https://ok.ru/videoembed/${id}`,
+      referer: `${BASE_URL}/`,
       canUnpack: false,
     };
   };
@@ -699,7 +831,19 @@ async function resolveWatchServer(
 
   if (canUnpack) {
     try {
-      const html = await fetchTextWithRetry(embedUrl, {'Referer': referer}, 1, 8000);
+      let html = '';
+      const referers = [referer, 'https://qesen.net/', `${new URL(embedUrl).origin}/`];
+      for (const ref of [...new Set(referers)]) {
+        try {
+          html = await fetchTextWithRetry(embedUrl, {'Referer': ref}, 1, 8000);
+          if (html) break;
+        } catch {
+          // Try alternate referer header
+        }
+      }
+      if (!html) {
+        throw new Error('empty-embed-html');
+      }
       if (isEmbedUnavailable(html)) {
         const dead: ResolvedStream = {
           name,
@@ -736,6 +880,24 @@ async function resolveWatchServer(
         }
       }
 
+      // If HLS was extracted cleanly but server-side probe hit a temporary CDN/IP check, still return it via proxy
+      if (hlsCandidates.length > 0) {
+        const primaryHls = hlsCandidates[0];
+        const proxyFallback: ResolvedStream = {
+          name,
+          label: meta.label,
+          mode: 'hls',
+          url: primaryHls,
+          proxyUrl: `/api/hls-proxy?url=${encodeURIComponent(primaryHls)}&ref=${encodeURIComponent(embedOrigin)}`,
+          embedUrl,
+          preferProxy: true,
+          quality: 'HD HLS',
+          isAdFree: true,
+        };
+        setCached(cacheKey, proxyFallback, 60 * 1000);
+        return proxyFallback;
+      }
+
       if (mp4Candidates.length > 0) {
         const mp4 = mp4Candidates[0];
         const resolved: ResolvedStream = {
@@ -751,26 +913,30 @@ async function resolveWatchServer(
         return resolved;
       }
 
-      const dead: ResolvedStream = {
+      // Clean sandboxed embed fallback so older/changed player templates still play seamlessly
+      const embedFallback: ResolvedStream = {
         name,
         label: meta.label,
-        mode: 'unavailable',
-        url: '',
+        mode: 'iframe',
+        url: embedUrl,
         embedUrl,
-        error: 'البث المباشر غير متاح حالياً على هذا السيرفر',
+        quality: 'مشغل بديل محمي',
+        isAdFree: true,
       };
-      setCached(cacheKey, dead, 45 * 1000);
-      return dead;
+      setCached(cacheKey, embedFallback, 60 * 1000);
+      return embedFallback;
     } catch {
-      const dead: ResolvedStream = {
+      const embedFallback: ResolvedStream = {
         name,
         label: meta.label,
-        mode: 'unavailable',
-        url: '',
+        mode: 'iframe',
+        url: embedUrl,
         embedUrl,
-        error: 'تعذر الاتصال بالسيرفر',
+        quality: 'مشغل بديل محمي',
+        isAdFree: true,
       };
-      return dead;
+      setCached(cacheKey, embedFallback, 45 * 1000);
+      return embedFallback;
     }
   }
 
@@ -973,24 +1139,35 @@ async function loadHomeCatalog(bypassCache = false): Promise<HomeCatalog> {
   }
 
   const baseCatalog = await coalesce(cacheKey, async () => {
+    // Pull ALL archive pages, ALL movies pages, ALL series pages, and latest episode pages
     const results = await Promise.allSettled([
+      fetchPaginatedArticles('/recently-added/', 3, 3),
+      fetchPaginatedArticles('/category/yeni-filmler/', 8, 4),
+      fetchPaginatedArticles('/find/', 12, 4),
+      fetchPaginatedArticles('/category/alarshif/', 6, 3),
       fetchTextWithRetry(`${BASE_URL}/`),
-      fetchTextWithRetry(`${BASE_URL}/category/yeni-filmler/`),
-      fetchTextWithRetry(`${BASE_URL}/find/`),
-      fetchTextWithRetry(`${BASE_URL}/category/alarshif/`),
     ]);
 
+    const homeLatestFallback =
+      results[4].status === 'fulfilled' ? parseArticles(results[4].value) : [];
+
     const rawLatest =
-      results[0].status === 'fulfilled'
-        ? parseArticles(results[0].value)
-        : stale?.latestEpisodes || [];
+      results[0].status === 'fulfilled' && results[0].value.items.length > 0
+        ? [...homeLatestFallback, ...results[0].value.items]
+        : homeLatestFallback.length > 0
+          ? homeLatestFallback
+          : stale?.latestEpisodes || [];
     const rawMovies =
-      results[1].status === 'fulfilled' ? parseArticles(results[1].value) : stale?.movies || [];
+      results[1].status === 'fulfilled' && results[1].value.items.length > 0
+        ? results[1].value.items
+        : stale?.movies || [];
     const rawAllSeries =
-      results[2].status === 'fulfilled' ? parseArticles(results[2].value) : stale?.allSeries || [];
+      results[2].status === 'fulfilled' && results[2].value.items.length > 0
+        ? results[2].value.items
+        : stale?.allSeries || [];
     const rawCompleted =
-      results[3].status === 'fulfilled'
-        ? parseArticles(results[3].value)
+      results[3].status === 'fulfilled' && results[3].value.items.length > 0
+        ? results[3].value.items
         : stale?.completedSeries || [];
 
     const anySucceeded = results.some((r) => r.status === 'fulfilled');
@@ -1087,13 +1264,15 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
         isCustom: true,
       };
     });
+    const grouped = groupEpisodesBySeason(episodes, entry.title);
     return {
       title: entry.title,
       url: customEntryUrl(entry.id),
       cover: entry.poster,
       story: entry.story,
       cast: entry.cast,
-      episodes,
+      episodes: grouped.orderedEpisodes,
+      seasons: grouped.seasons,
     };
   }
 
@@ -1131,7 +1310,31 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
       if (name) cast.push(name);
     });
 
-    const episodes = sortEpisodesAscending(parseArticles(html));
+    // Pull ALL episodes across paginated series pages (supports 100+ episode archived dramas)
+    let episodes = parseArticles(html);
+    const seenEpUrls = new Set(episodes.map((e) => canonicalUrl(e.url)));
+    const maxSeriesPage = Math.min(detectMaxPageNumber(html), 10);
+    if (maxSeriesPage > 1) {
+      const cleanSeriesUrl = url.endsWith('/') ? url : `${url}/`;
+      const extraPageNums: number[] = [];
+      for (let p = 2; p <= maxSeriesPage; p++) extraPageNums.push(p);
+      const extraResults = await Promise.allSettled(
+        extraPageNums.map((p) =>
+          fetchTextWithRetry(`${cleanSeriesUrl}page/${p}/`, {'Referer': cleanSeriesUrl}, 1, 9000),
+        ),
+      );
+      for (const r of extraResults) {
+        if (r.status !== 'fulfilled') continue;
+        for (const ep of parseArticles(r.value)) {
+          const canon = canonicalUrl(ep.url);
+          if (!seenEpUrls.has(canon)) {
+            seenEpUrls.add(canon);
+            episodes.push(ep);
+          }
+        }
+      }
+    }
+    const grouped = groupEpisodesBySeason(episodes, title);
 
     const detail: SeriesDetail = {
       title,
@@ -1139,9 +1342,10 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
       cover,
       story,
       cast,
-      episodes,
+      episodes: grouped.orderedEpisodes,
+      seasons: grouped.seasons,
     };
-    setCached(cacheKey, detail, 3 * 60 * 1000);
+    setCached(cacheKey, detail, 5 * 60 * 1000);
     return detail;
   } catch (err) {
     if (stale) return stale;
@@ -1263,60 +1467,92 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
       });
 
       let servers: WatchServer[] = [];
-      const watchHref =
-        $('a.fullscreen-clickable').attr('href') ||
-        $('a[href*="watch?post="]').first().attr('href') ||
-        '';
-      const postMatch = watchHref.match(/watch\?post=([A-Za-z0-9+/=_-]+)/);
-      if (postMatch) {
-        const payload = decodeBase64Json(postMatch[1]);
-        if (payload && Array.isArray(payload.servers)) {
-          for (const srv of payload.servers as Array<{name?: string; id?: string}>) {
-            if (!srv?.name || !srv?.id) continue;
-            const meta = getServerMeta(srv.name);
-            servers.push({
-              name: srv.name,
-              label: meta.label,
-              id: String(srv.id).trim(),
-              priority: meta.priority,
-              kind: meta.kind,
-            });
-          }
+      const seenServerKey = new Set<string>();
+      const pushServer = (srvName: string, srvId: string) => {
+        const n = srvName.trim();
+        const sid = srvId.trim();
+        if (!n || !sid) return;
+        const dedupeKey = `${n.toLowerCase()}::${sid.toLowerCase()}`;
+        if (seenServerKey.has(dedupeKey)) return;
+        seenServerKey.add(dedupeKey);
+        const meta = getServerMeta(n);
+        servers.push({
+          name: n,
+          label: meta.label,
+          id: sid,
+          priority: meta.priority,
+          kind: meta.kind,
+        });
+      };
+
+      const candidatePostTokens: string[] = [];
+      const addPostToken = (raw?: string | null) => {
+        if (!raw) return;
+        const m = raw.match(/watch\?post=([A-Za-z0-9+/=%_-]+)/i);
+        if (m) candidatePostTokens.push(decodeURIComponent(m[1]));
+      };
+
+      addPostToken($('a.fullscreen-clickable').attr('href'));
+      addPostToken($('a[href*="watch?post="]').first().attr('href'));
+      addPostToken($('[data-href*="watch?post="]').first().attr('data-href'));
+      addPostToken($('iframe[src*="watch?post="]').first().attr('src'));
+      for (const sm of html.matchAll(/watch\?post=([A-Za-z0-9+/=%_-]{16,})/gi)) {
+        candidatePostTokens.push(decodeURIComponent(sm[1]));
+      }
+
+      for (const token of [...new Set(candidatePostTokens)]) {
+        const payload = decodeBase64Json(token);
+        if (!payload) continue;
+        const listA = Array.isArray(payload.servers) ? payload.servers : [];
+        const listB = Array.isArray(payload.serversList) ? payload.serversList : [];
+        for (const srv of [...listA, ...listB] as Array<{
+          name?: string;
+          server?: string;
+          id?: string;
+          url?: string;
+        }>) {
+          const sName = srv?.name || srv?.server || '';
+          const sId = srv?.id || srv?.url || '';
+          if (sName && sId) pushServer(String(sName), String(sId));
         }
-        if (
-          payload &&
-          typeof payload.codeDaily === 'string' &&
-          payload.codeDaily.trim() &&
-          payload.codeDaily !== 'x6mp5r' &&
-          !servers.some((s) => s.name.toLowerCase() === 'dailymotion')
-        ) {
-          const meta = getServerMeta('dailymotion');
-          servers.push({
-            name: 'dailymotion',
-            label: meta.label,
-            id: payload.codeDaily.trim(),
-            priority: meta.priority,
-            kind: meta.kind,
-          });
+        if (typeof payload.codeDaily === 'string' && payload.codeDaily.trim() && payload.codeDaily !== 'x6mp5r') {
+          pushServer('dailymotion', payload.codeDaily.trim());
+        }
+        if (typeof payload.codeOk === 'string' && payload.codeOk.trim()) {
+          pushServer('ok', payload.codeOk.trim());
+        }
+        if (typeof payload.codeArab === 'string' && payload.codeArab.trim()) {
+          pushServer('Arab HD', payload.codeArab.trim());
+        }
+        if (typeof payload.codeStream === 'string' && payload.codeStream.trim()) {
+          pushServer('estream', payload.codeStream.trim());
+        }
+        if (typeof payload.codeYoutube === 'string' && payload.codeYoutube.trim()) {
+          pushServer('youtube', payload.codeYoutube.trim());
         }
       }
 
+      // Check legacy server list attributes if any
+      $('.serversList li, [data-embed], [data-server], [data-url]').each((_, node) => {
+        const el = $(node);
+        const rawUrl = el.attr('data-embed') || el.attr('data-url') || el.attr('data-src') || '';
+        const label = el.text().replace(/\s+/g, ' ').trim() || el.attr('data-server') || 'سيرفر بديل';
+        if (rawUrl && /^https?:\/\//i.test(rawUrl) && isSafeExternalMediaUrl(rawUrl)) {
+          pushServer(label, rawUrl);
+        }
+      });
+
       // Fallback extraction if page embeds iframe directly instead of `watch?post=`
       if (servers.length === 0) {
-        const inlineIframe =
-          $('.modern-player-container iframe').attr('src') ||
-          $('.modern-player-container iframe').attr('data-src') ||
-          $('.player iframe').attr('src') ||
-          '';
-        if (inlineIframe && isSafeExternalMediaUrl(inlineIframe)) {
-          servers.push({
-            name: 'direct',
-            label: 'المشغل الرئيسي',
-            id: inlineIframe,
-            priority: 1,
-            kind: 'embed',
-          });
-        }
+        $('iframe[src], iframe[data-src]').each((_, node) => {
+          const src = $(node).attr('src') || $(node).attr('data-src') || '';
+          const abs = src.startsWith('//') ? `https:${src}` : src;
+          if (abs && /^https?:\/\//i.test(abs) && isSafeExternalMediaUrl(abs)) {
+            if (!/googlesyndication|doubleclick|googletagmanager|facebook\.com\/plugins/i.test(abs)) {
+              pushServer(`مشغل ${servers.length + 1}`, abs);
+            }
+          }
+        });
       }
 
       servers = servers.sort((a, b) => a.priority - b.priority);
@@ -1419,35 +1655,43 @@ async function searchCatalog(query: string): Promise<MediaItem[]> {
     )
     .map(customEntryToMediaItem);
 
-  const cacheKey = `search:${q.toLowerCase()}`;
+  const qLower = q.toLowerCase();
+  const findLocalArchiveMatches = (): MediaItem[] => {
+    const home = getCached<HomeCatalog>('home_catalog_v1').stale;
+    if (!home) return [];
+    const pool = [
+      ...home.allSeries,
+      ...home.movies,
+      ...home.completedSeries,
+      ...home.latestEpisodes,
+      ...(home.customSections || []).flatMap((s) => s.items),
+    ];
+    return pool.filter(
+      (item) =>
+        !hiddenSet.has(canonicalUrl(item.url)) &&
+        item.title.toLowerCase().includes(qLower),
+    );
+  };
+
+  const mergeSearchDedupe = (lists: MediaItem[][]): MediaItem[] => {
+    const dedupe = new CatalogDeduplicator();
+    const flat = lists.flat().filter((i) => !hiddenSet.has(canonicalUrl(i.url)));
+    return dedupe.filterUnique(flat).unique;
+  };
+
+  const cacheKey = `search:${qLower}`;
   const {fresh} = getCached<MediaItem[]>(cacheKey);
   if (fresh) {
-    return [...customMatches, ...fresh.filter((i) => !hiddenSet.has(canonicalUrl(i.url)))];
+    return mergeSearchDedupe([customMatches, fresh, findLocalArchiveMatches()]);
   }
 
   try {
     const html = await fetchTextWithRetry(`${BASE_URL}/?s=${encodeURIComponent(q)}`);
     const items = parseArticles(html);
     setCached(cacheKey, items, 4 * 60 * 1000);
-    return [...customMatches, ...items.filter((i) => !hiddenSet.has(canonicalUrl(i.url)))];
+    return mergeSearchDedupe([customMatches, items, findLocalArchiveMatches()]);
   } catch {
-    const home = getCached<HomeCatalog>('home_catalog_v1').stale;
-    if (home) {
-      const all = [
-        ...home.allSeries,
-        ...home.movies,
-        ...home.latestEpisodes,
-        ...home.completedSeries,
-      ];
-      const unique = new Map<string, MediaItem>();
-      for (const item of all) {
-        if (!hiddenSet.has(canonicalUrl(item.url)) && item.title.toLowerCase().includes(q.toLowerCase())) {
-          unique.set(item.url, item);
-        }
-      }
-      return [...customMatches, ...unique.values()];
-    }
-    return customMatches;
+    return mergeSearchDedupe([customMatches, findLocalArchiveMatches()]);
   }
 }
 
@@ -1601,8 +1845,12 @@ async function createServer() {
 
   // Public site & player runtime configuration controlled from /eileen admin dashboard
   app.get('/api/site-config', (_req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=60');
-    res.json({ok: true, settings: getSiteSettings()});
+    res.setHeader('Cache-Control', 'no-store, must-revalidate');
+    res.json({
+      ok: true,
+      settings: getSiteSettings(),
+      updatedAt: getSiteSettingsUpdatedAt(),
+    });
   });
 
   // Public read-only SSE live update channel so connected users auto-refresh silently
@@ -1786,7 +2034,7 @@ async function createServer() {
 
   app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
     const next = updateSiteSettings(req.body || {});
-    res.json({ok: true, settings: next});
+    res.json({ok: true, settings: next, updatedAt: next.configUpdatedAt || Date.now()});
   });
 
   app.post('/api/admin/curated', requireAdminAuth, (req, res) => {

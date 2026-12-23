@@ -7,6 +7,7 @@ import type {
   MediaType,
   SeriesDetail,
 } from '../src/types.ts';
+import {groupEpisodesBySeason} from './seasonHelper.ts';
 import {
   getExternalSources,
   isSafeHttpUrl,
@@ -617,7 +618,7 @@ export async function scrapeExternalSeriesDetail(seriesUrl: string): Promise<Ser
     registerEpisode(href, text, cover);
   });
 
-  episodes.sort((a, b) => Number(a.episodeNumber || 0) - Number(b.episodeNumber || 0));
+  const grouped = groupEpisodesBySeason(episodes, title);
 
   return {
     title,
@@ -625,7 +626,8 @@ export async function scrapeExternalSeriesDetail(seriesUrl: string): Promise<Ser
     cover,
     story,
     cast: cast.slice(0, 12),
-    episodes,
+    episodes: grouped.orderedEpisodes,
+    seasons: grouped.seasons,
   };
 }
 

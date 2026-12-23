@@ -34,10 +34,12 @@ export const DEFAULT_SERVER_ORDER = [
   'youtube',
 ];
 
-export const LEGACY_LOGO_URL =
-  '/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png';
+export const LEGACY_LOGO_URLS = [
+  '/assets/aistudio/file_00000000b350821096abf36b52a2a2fc_330eb1f4.png',
+  '/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg',
+];
 export const DEFAULT_LOGO_URL =
-  '/assets/aistudio/eileen_high_quality_under_1mb_4869af82.jpg';
+  '/assets/aistudio/file_00000000a114821089089d9237c36560_37d14d80.png';
 export const DEFAULT_INTRO_VIDEO_URL = '/assets/eilin-intro-drama.mp4';
 export const DEFAULT_APP_DOWNLOAD_URL = 'https://betadrop.app/i/fbzgTH';
 
@@ -50,6 +52,10 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   introSubtitle: 'عالم الدراما التركية',
   introEffect: 'crimson-burst',
   introTextEffect: 'word-cascade',
+  introTitleEffect: 'gold-shimmer',
+  introGlowColor: '#FF1E2D',
+  introTextSize: 'md',
+  introShowFilmstrip: true,
   introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
@@ -59,7 +65,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   playerLogoSpeed: 1,
   playerLogoSize: 'md',
   playerLogoOpacity: 0.95,
-  playerLogoFrame: 'rounded',
+  playerLogoFrame: 'crimson',
   logoText: {
     enabled: false,
     text: 'ايلين',
@@ -71,12 +77,18 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     textColor: '#FFFFFF',
     bgStyle: 'glass',
     fontSize: 'sm',
+    glowColor: '#FF1E2D',
+    animationSpeed: 1,
+    letterSpacing: 'normal',
+    fontWeight: 'bold',
+    borderStyle: 'crimson',
   },
   syncIntervalMinutes: 1,
   disabledServers: [],
   serverOrder: DEFAULT_SERVER_ORDER,
   externalAppBanner: 'متصل بمنصة ايلين عبر السيرفر الصامت v2',
   appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
+  configUpdatedAt: 0,
 };
 
 export const DEFAULT_ANDROID_BRIDGE: AndroidBridgeSettings = {
@@ -400,11 +412,27 @@ function readSnapshotFromDisk(): StoredSnapshot {
             ? 'ايلين'
             : parsed.settings?.siteName || DEFAULT_SITE_SETTINGS.siteName,
         logoUrl:
-          !parsed.settings?.logoUrl || parsed.settings.logoUrl === LEGACY_LOGO_URL
+          !parsed.settings?.logoUrl ||
+          LEGACY_LOGO_URLS.some((u) => parsed.settings?.logoUrl?.includes(u))
             ? DEFAULT_LOGO_URL
             : parsed.settings.logoUrl,
         introVideoUrl: parsed.settings?.introVideoUrl || DEFAULT_INTRO_VIDEO_URL,
         introTextEffect: parsed.settings?.introTextEffect || 'word-cascade',
+        introTitleEffect: parsed.settings?.introTitleEffect || 'gold-shimmer',
+        introGlowColor: parsed.settings?.introGlowColor || '#FF1E2D',
+        introTextSize: parsed.settings?.introTextSize || 'md',
+        introShowFilmstrip:
+          typeof parsed.settings?.introShowFilmstrip === 'boolean'
+            ? parsed.settings.introShowFilmstrip
+            : true,
+        logoText: {
+          ...DEFAULT_SITE_SETTINGS.logoText!,
+          ...(parsed.settings?.logoText || {}),
+        },
+        configUpdatedAt:
+          typeof parsed.settings?.configUpdatedAt === 'number'
+            ? parsed.settings.configUpdatedAt
+            : Number(parsed.updatedAt) || 0,
         appDownloadUrl:
           parsed.settings?.appDownloadUrl && isSafeHttpUrl(parsed.settings.appDownloadUrl)
             ? parsed.settings.appDownloadUrl.trim().slice(0, 500)
@@ -613,6 +641,10 @@ export function getSiteSettings(): SiteSettings {
   return cachedSnapshot.settings;
 }
 
+export function getSiteSettingsUpdatedAt(): number {
+  return cachedSnapshot.settings.configUpdatedAt || cachedSnapshot.updatedAt || Date.now();
+}
+
 export function getExternalSources(): ExternalSourceConfig[] {
   return cachedSnapshot.externalSources;
 }
@@ -704,6 +736,26 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
     'focus-reveal',
     'anamorphic-rise',
   ] as const;
+  const allowedIntroTextEffects = [
+    'word-cascade',
+    'typewriter-cinema',
+    'blur-emerge',
+    'gold-shimmer',
+    'split-curtain',
+    'neon-pulse',
+    'zoom-impact',
+    'rise-dramatic',
+    'letter-spread',
+    'wave-drift',
+    'cinema-gold-dust',
+    'crimson-slice',
+    'filmstrip-roll',
+    'mirror-reflect',
+    'ember-rise',
+    'royal-stamp',
+    'glitch-cinema',
+    'spotlight-sweep',
+  ] as const;
   const allowedTextEffects = [
     'slide-left',
     'slide-right',
@@ -717,11 +769,22 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
     'marquee-loop',
     'cinema-fade',
     'letter-spread',
+    'filmstrip-slide',
+    'neon-glow-pulse',
+    'gold-sweep',
+    'split-curtain',
+    'ember-rise',
+    'wave-float',
+    'stamp-pop',
+    'glass-shimmer',
   ] as const;
   const allowedTextModes = ['once', 'repeat', 'permanent'] as const;
   const allowedTextPos = ['left', 'right', 'bottom', 'top'] as const;
   const allowedTextBg = ['glass', 'crimson', 'transparent'] as const;
   const allowedTextSize = ['sm', 'md', 'lg'] as const;
+  const allowedLetterSpacing = ['normal', 'wide', 'wider'] as const;
+  const allowedFontWeight = ['semibold', 'bold', 'black'] as const;
+  const allowedBorderStyle = ['none', 'subtle', 'crimson', 'gold'] as const;
 
   const rawLogoUrl = typeof partial.logoUrl === 'string' ? partial.logoUrl.trim() : '';
   const safeLogoUrl =
@@ -733,6 +796,10 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   const inLt = partial.logoText;
   const rawColor = typeof inLt?.textColor === 'string' ? inLt.textColor.trim() : '';
   const safeTextColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : prevLt.textColor;
+  const rawGlow = typeof inLt?.glowColor === 'string' ? inLt.glowColor.trim() : '';
+  const safeGlowColor = /^#[0-9a-fA-F]{3,8}$/.test(rawGlow)
+    ? rawGlow
+    : prevLt.glowColor || '#FF1E2D';
 
   const nextLogoText = {
     enabled: typeof inLt?.enabled === 'boolean' ? inLt.enabled : prevLt.enabled,
@@ -766,7 +833,32 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
       inLt?.fontSize && (allowedTextSize as readonly string[]).includes(inLt.fontSize)
         ? inLt.fontSize
         : prevLt.fontSize,
+    glowColor: safeGlowColor,
+    animationSpeed:
+      typeof inLt?.animationSpeed === 'number'
+        ? Math.max(0.4, Math.min(2.5, Number(inLt.animationSpeed.toFixed(2))))
+        : prevLt.animationSpeed ?? 1,
+    letterSpacing:
+      inLt?.letterSpacing &&
+      (allowedLetterSpacing as readonly string[]).includes(inLt.letterSpacing)
+        ? inLt.letterSpacing
+        : prevLt.letterSpacing || 'normal',
+    fontWeight:
+      inLt?.fontWeight && (allowedFontWeight as readonly string[]).includes(inLt.fontWeight)
+        ? inLt.fontWeight
+        : prevLt.fontWeight || 'bold',
+    borderStyle:
+      inLt?.borderStyle && (allowedBorderStyle as readonly string[]).includes(inLt.borderStyle)
+        ? inLt.borderStyle
+        : prevLt.borderStyle || 'crimson',
   };
+
+  const nowTs = Date.now();
+  const rawIntroGlow =
+    typeof partial.introGlowColor === 'string' ? partial.introGlowColor.trim() : '';
+  const safeIntroGlow = /^#[0-9a-fA-F]{3,8}$/.test(rawIntroGlow)
+    ? rawIntroGlow
+    : current.introGlowColor || '#FF1E2D';
 
   const nextSettings: SiteSettings = {
     siteName: clampString(partial.siteName, 80, current.siteName) || DEFAULT_SITE_SETTINGS.siteName,
@@ -784,20 +876,23 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
         : current.introEffect || 'crimson-burst',
     introTextEffect:
       typeof partial.introTextEffect === 'string' &&
-      [
-        'word-cascade',
-        'typewriter-cinema',
-        'blur-emerge',
-        'gold-shimmer',
-        'split-curtain',
-        'neon-pulse',
-        'zoom-impact',
-        'rise-dramatic',
-        'letter-spread',
-        'wave-drift',
-      ].includes(partial.introTextEffect)
+      (allowedIntroTextEffects as readonly string[]).includes(partial.introTextEffect)
         ? partial.introTextEffect
         : current.introTextEffect || 'word-cascade',
+    introTitleEffect:
+      typeof partial.introTitleEffect === 'string' &&
+      (allowedIntroTextEffects as readonly string[]).includes(partial.introTitleEffect)
+        ? partial.introTitleEffect
+        : current.introTitleEffect || 'gold-shimmer',
+    introGlowColor: safeIntroGlow,
+    introTextSize:
+      partial.introTextSize && (allowedTextSize as readonly string[]).includes(partial.introTextSize)
+        ? partial.introTextSize
+        : current.introTextSize || 'md',
+    introShowFilmstrip:
+      typeof partial.introShowFilmstrip === 'boolean'
+        ? partial.introShowFilmstrip
+        : current.introShowFilmstrip ?? true,
     introVideoUrl: (() => {
       const raw = typeof partial.introVideoUrl === 'string' ? partial.introVideoUrl.trim() : '';
       if (!raw) return current.introVideoUrl || DEFAULT_INTRO_VIDEO_URL;
@@ -836,7 +931,7 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
     playerLogoFrame:
       partial.playerLogoFrame && (allowedFrames as readonly string[]).includes(partial.playerLogoFrame)
         ? partial.playerLogoFrame
-        : current.playerLogoFrame || 'rounded',
+        : current.playerLogoFrame || 'crimson',
     logoText: nextLogoText,
     syncIntervalMinutes,
     disabledServers: Array.isArray(partial.disabledServers)
@@ -856,6 +951,7 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
       if (isSafeHttpUrl(raw)) return raw.slice(0, 500);
       return current.appDownloadUrl || DEFAULT_APP_DOWNLOAD_URL;
     })(),
+    configUpdatedAt: nowTs,
   };
 
   persistSnapshot(

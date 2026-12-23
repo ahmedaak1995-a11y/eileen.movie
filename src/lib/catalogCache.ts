@@ -6,17 +6,35 @@ import {
 } from './branding.ts';
 
 const HOME_CACHE_KEY = 'eilin_home_catalog_cache_v2';
-const SITE_CONFIG_CACHE_KEY = 'eilin_site_config_cache_v2';
-const LEGACY_LOGO_TOKEN = 'file_00000000b350821096abf36b52a2a2fc_330eb1f4';
+const SITE_CONFIG_CACHE_KEY = 'eilin_site_config_cache_v3';
+const LEGACY_LOGO_TOKENS = [
+  'file_00000000b350821096abf36b52a2a2fc_330eb1f4',
+  'eileen_high_quality_under_1mb_4869af82',
+];
 
 interface CacheEnvelope<T> {
   savedAt: number;
   data: T;
 }
 
+export function extractConfigTimestampMs(cfg?: Partial<SiteSettings> | null): number {
+  if (!cfg) return 0;
+  if (typeof cfg.configUpdatedAt === 'number' && Number.isFinite(cfg.configUpdatedAt)) {
+    return cfg.configUpdatedAt;
+  }
+  const maybeTs = (cfg as {updatedAt?: unknown}).updatedAt;
+  if (typeof maybeTs === 'number' && Number.isFinite(maybeTs)) return maybeTs;
+  if (maybeTs && typeof maybeTs === 'object') {
+    const obj = maybeTs as {toMillis?: () => number; seconds?: number};
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  return 0;
+}
+
 export function normalizeBrandLogoUrl(url?: string): string {
   const clean = (url || '').trim();
-  if (!clean || clean.includes(LEGACY_LOGO_TOKEN)) {
+  if (!clean || LEGACY_LOGO_TOKENS.some((tok) => clean.includes(tok))) {
     return EILIN_LOGO_URL;
   }
   return clean;
@@ -34,6 +52,26 @@ export function normalizeSiteSettings(
   incoming: Partial<SiteSettings>,
   fallback: SiteSettings,
 ): SiteSettings {
+  const incomingTs = extractConfigTimestampMs(incoming);
+  const fallbackTs = extractConfigTimestampMs(fallback);
+  const resolvedLogoText = incoming.logoText
+    ? {
+        ...(fallback.logoText || {
+          enabled: false,
+          text: 'ايلين',
+          effect: 'slide-left' as const,
+          displayMode: 'repeat' as const,
+          position: 'left' as const,
+          durationSeconds: 5,
+          intervalSeconds: 12,
+          textColor: '#FFFFFF',
+          bgStyle: 'glass' as const,
+          fontSize: 'sm' as const,
+        }),
+        ...incoming.logoText,
+      }
+    : fallback.logoText;
+
   return {
     ...fallback,
     ...incoming,
@@ -46,6 +84,15 @@ export function normalizeSiteSettings(
       (incoming.introSubtitle ?? fallback.introSubtitle ?? 'عالم الدراما التركية').trim() ||
       'عالم الدراما التركية',
     introTextEffect: incoming.introTextEffect || fallback.introTextEffect || 'word-cascade',
+    introTitleEffect: incoming.introTitleEffect || fallback.introTitleEffect || 'gold-shimmer',
+    introGlowColor: incoming.introGlowColor || fallback.introGlowColor || '#FF1E2D',
+    introTextSize: incoming.introTextSize || fallback.introTextSize || 'md',
+    introShowFilmstrip:
+      typeof incoming.introShowFilmstrip === 'boolean'
+        ? incoming.introShowFilmstrip
+        : fallback.introShowFilmstrip ?? true,
+    logoText: resolvedLogoText,
+    configUpdatedAt: Math.max(incomingTs, fallbackTs) || undefined,
     appDownloadUrl: (() => {
       const candidate = (incoming.appDownloadUrl ?? fallback.appDownloadUrl ?? '').trim();
       return /^https?:\/\//i.test(candidate) ? candidate : DEFAULT_APP_DOWNLOAD_URL;

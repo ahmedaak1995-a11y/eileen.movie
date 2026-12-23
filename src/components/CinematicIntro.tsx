@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
 import type {IntroEffect, IntroTextEffect} from '../types.ts';
 import {
   DEFAULT_INTRO_VIDEO_URL,
@@ -14,6 +14,10 @@ interface CinematicIntroProps {
   logoUrl?: string;
   effect?: IntroEffect;
   textEffect?: IntroTextEffect;
+  titleEffect?: IntroTextEffect;
+  glowColor?: string;
+  textSize?: 'sm' | 'md' | 'lg';
+  showFilmstrip?: boolean;
   videoUrl?: string;
   onComplete: () => void;
 }
@@ -31,6 +35,26 @@ const TEXT_EFFECT_CLASS: Record<IntroTextEffect, string> = {
   'rise-dramatic': 'intro-fx-rise-dramatic',
   'letter-spread': 'intro-fx-letter-spread',
   'wave-drift': 'intro-fx-wave-drift',
+  'cinema-gold-dust': 'intro-fx-cinema-gold-dust',
+  'crimson-slice': 'intro-fx-crimson-slice',
+  'filmstrip-roll': 'intro-fx-filmstrip-roll',
+  'mirror-reflect': 'intro-fx-mirror-reflect',
+  'ember-rise': 'intro-fx-ember-rise',
+  'royal-stamp': 'intro-fx-royal-stamp',
+  'glitch-cinema': 'intro-fx-glitch-cinema',
+  'spotlight-sweep': 'intro-fx-spotlight-sweep',
+};
+
+const TITLE_SIZE_CLASS: Record<'sm' | 'md' | 'lg', string> = {
+  sm: 'text-3xl sm:text-4xl lg:text-5xl',
+  md: 'text-4xl sm:text-5xl lg:text-6xl',
+  lg: 'text-5xl sm:text-6xl lg:text-7xl',
+};
+
+const SUBTITLE_SIZE_CLASS: Record<'sm' | 'md' | 'lg', string> = {
+  sm: 'text-sm sm:text-base lg:text-lg',
+  md: 'text-base sm:text-xl lg:text-2xl',
+  lg: 'text-lg sm:text-2xl lg:text-3xl',
 };
 
 export function CinematicIntro({
@@ -41,6 +65,10 @@ export function CinematicIntro({
   logoUrl = EILIN_LOGO_URL,
   effect = 'crimson-burst',
   textEffect = 'word-cascade',
+  titleEffect = 'gold-shimmer',
+  glowColor = '#FF1E2D',
+  textSize = 'md',
+  showFilmstrip = true,
   videoUrl,
   onComplete,
 }: CinematicIntroProps) {
@@ -53,12 +81,16 @@ export function CinematicIntro({
 
   const activeVideoUrl = (videoUrl || '').trim() || DEFAULT_INTRO_VIDEO_URL;
   const activeTextClass = TEXT_EFFECT_CLASS[textEffect] || TEXT_EFFECT_CLASS['word-cascade'];
+  const activeTitleClass = TEXT_EFFECT_CLASS[titleEffect] || TEXT_EFFECT_CLASS['gold-shimmer'];
+  const safeGlow = /^#[0-9a-fA-F]{3,8}$/.test(glowColor.trim()) ? glowColor.trim() : '#FF1E2D';
+
   const isWordLevel =
     textEffect === 'word-cascade' ||
     textEffect === 'blur-emerge' ||
     textEffect === 'zoom-impact' ||
     textEffect === 'rise-dramatic' ||
-    textEffect === 'wave-drift';
+    textEffect === 'wave-drift' ||
+    textEffect === 'filmstrip-roll';
 
   useEffect(() => {
     setResolvedLogo(logoUrl || EILIN_LOGO_URL);
@@ -75,7 +107,6 @@ export function CinematicIntro({
     }
   }, [backdropPoster]);
 
-  // Attempt immediate silent inline playback across iOS Safari, Android WebView & Smart TVs
   useEffect(() => {
     const el = videoRef.current;
     if (!el || videoFailed) return;
@@ -84,7 +115,6 @@ export function CinematicIntro({
     const playPromise = el.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
-        // Fallback smoothly to animated 4K backdrop if autoplay policy blocks video
         setVideoFailed(true);
       });
     }
@@ -101,7 +131,7 @@ export function CinematicIntro({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const effectiveMs = reducedMotion ? 1000 : safeDuration;
-    const exitStartMs = Math.max(600, effectiveMs - 520);
+    const exitStartMs = Math.max(600, effectiveMs - 560);
 
     const exitTimer = window.setTimeout(() => setExiting(true), exitStartMs);
     const doneTimer = window.setTimeout(() => onComplete(), effectiveMs);
@@ -118,11 +148,21 @@ export function CinematicIntro({
     [subtitle],
   );
 
-  const logoAnimName = effect === 'cinema-zoom' ? 'fx-lens-deep' : 'splashLogoCinema';
+  const logoAnimName =
+    effect === 'cinema-zoom'
+      ? 'fx-lens-deep'
+      : effect === 'anamorphic-rise'
+        ? 'introTextRiseDramatic'
+        : 'splashLogoCinema';
   const cleanTitle = (siteName || 'ايلين').trim() || 'ايلين';
+
+  const glowVars = {
+    '--intro-glow': safeGlow,
+  } as CSSProperties;
 
   return (
     <div
+      style={glowVars}
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#050304] select-none overflow-hidden transition-all duration-500 ease-out ${
         exiting ? 'opacity-0 scale-[1.04] pointer-events-none' : 'opacity-100 scale-100'
       }`}
@@ -130,7 +170,7 @@ export function CinematicIntro({
       role="dialog"
       aria-modal="true"
     >
-      {/* Real Text-Free Turkish Drama Video Background */}
+      {/* Live Turkish Drama Video Layer */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <img
           src={backdropSrc}
@@ -140,7 +180,7 @@ export function CinematicIntro({
           referrerPolicy="no-referrer"
           onError={() => setBackdropSrc(UHD_BACKDROP)}
           className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 animate-splash-poster ${
-            videoReady && !videoFailed ? 'opacity-0' : 'opacity-55'
+            videoReady && !videoFailed ? 'opacity-0' : 'opacity-52'
           }`}
           style={{animationDuration: `${safeDuration}ms`}}
         />
@@ -159,67 +199,92 @@ export function CinematicIntro({
             onPlaying={() => setVideoReady(true)}
             onError={() => setVideoFailed(true)}
             className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ${
-              videoReady ? 'opacity-80 scale-[1.02]' : 'opacity-0'
+              videoReady ? 'opacity-72 scale-[1.03]' : 'opacity-0'
             }`}
           />
         )}
       </div>
 
-      {/* Deep Obsidian + Crimson Cinematic Vignette Scrims */}
+      {/* Deep Obsidian + Custom Glow Vignette Scrims */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050304] via-[#0B0205]/45 to-[#050304]/85"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050304] via-[#0B0205]/45 to-[#050304]/88"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(229,9,20,0.2)_0%,rgba(5,3,4,0.68)_62%,#050304_100%)]"
-      />
-
-      {/* Volumetric Crimson Spotlight Behind the Official App Icon */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute w-[min(92vw,680px)] h-[min(92vw,680px)] rounded-full blur-3xl animate-splash-burst"
+        className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            'radial-gradient(circle at 50% 50%, rgba(255,30,45,0.46) 0%, rgba(160,0,15,0.26) 44%, rgba(5,3,4,0) 74%)',
+          background: `radial-gradient(circle at 50% 45%, ${safeGlow}33 0%, rgba(5,3,4,0.72) 62%, #050304 100%)`,
         }}
       />
 
-      {/* Subtle Cinema Letterbox Framing */}
+      {/* Signature Cinema Filmstrip Top & Bottom Framing */}
+      {showFilmstrip && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 right-0 h-7 sm:h-9 bg-black/82 border-b border-white/10 flex items-center overflow-hidden"
+          >
+            <div className="w-full h-3 opacity-35 hero-filmstrip-corner" />
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-0 right-0 h-7 sm:h-9 bg-black/82 border-t border-white/10 flex items-center overflow-hidden"
+          >
+            <div className="w-full h-3 opacity-35 hero-filmstrip-corner" />
+          </div>
+        </>
+      )}
+
+      {/* Volumetric Spotlight Orb */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 right-0 h-[clamp(16px,4vh,42px)] bg-gradient-to-b from-black/80 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 left-0 right-0 h-[clamp(16px,4vh,42px)] bg-gradient-to-t from-black/80 to-transparent"
+        className="pointer-events-none absolute w-[min(94vw,720px)] h-[min(94vw,720px)] rounded-full blur-3xl animate-splash-burst"
+        style={{
+          background: `radial-gradient(circle at 50% 50%, ${safeGlow}66 0%, ${safeGlow}22 44%, rgba(5,3,4,0) 74%)`,
+        }}
       />
 
-      {/* Center Focus Stage — Icon Above Video & Creative Text Reveal */}
-      <div className="relative z-10 w-full max-w-4xl px-6 py-[max(1.5rem,env(safe-area-inset-top))] flex flex-col items-center justify-center gap-6 sm:gap-8">
-        {/* Horizontal Anamorphic Crimson Light Flare */}
+      {/* Skip Intro Button (subtle, accessible for returning TV/mobile viewers) */}
+      <button
+        type="button"
+        onClick={() => {
+          setExiting(true);
+          window.setTimeout(() => onComplete(), 180);
+        }}
+        className="tv-focusable fixed bottom-10 sm:bottom-12 left-5 sm:left-8 z-20 px-4 py-1.5 rounded-full bg-black/45 hover:bg-black/75 border border-white/20 text-xs font-bold text-zinc-200 hover:text-white backdrop-blur-md transition-all cursor-pointer"
+      >
+        تخطي
+      </button>
+
+      {/* Center Creative Stage */}
+      <div className="relative z-10 w-full max-w-4xl px-6 py-[max(1.5rem,env(safe-area-inset-top))] flex flex-col items-center justify-center gap-5 sm:gap-7">
+        {/* Horizontal Anamorphic Flare Beam */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-[46%] -translate-y-1/2 w-[min(90vw,680px)] h-[2px] blur-[1px] animate-splash-beam"
+          className="pointer-events-none absolute top-[44%] -translate-y-1/2 w-[min(92vw,720px)] h-[2px] blur-[1px] animate-splash-beam"
           style={{
-            background:
-              'linear-gradient(90deg, transparent 0%, rgba(229,9,20,0.8) 26%, rgba(255,240,240,0.98) 50%, rgba(229,9,20,0.8) 74%, transparent 100%)',
+            background: `linear-gradient(90deg, transparent 0%, ${safeGlow}CC 26%, rgba(255,244,225,0.98) 50%, ${safeGlow}CC 74%, transparent 100%)`,
           }}
         />
 
-        {/* Official Eileen App Icon — Front & Center Over Live Video */}
+        {/* Metallic Silver + Glowing Crimson Official Logo */}
         <div className="relative flex items-center justify-center">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-3.5 rounded-[2.4rem] border border-red-500/45 wm-pulse-ring"
+            className="pointer-events-none absolute -inset-3 rounded-[2.4rem] border-2 wm-pulse-ring"
+            style={{borderColor: `${safeGlow}80`}}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-6 rounded-[2.8rem] bg-red-600/20 blur-2xl animate-splash-glow"
+            className="pointer-events-none absolute -inset-6 rounded-[2.8rem] blur-2xl animate-splash-glow"
+            style={{backgroundColor: `${safeGlow}33`}}
           />
           <div
-            className="relative rounded-[1.9rem] sm:rounded-[2.4rem] p-1 bg-gradient-to-br from-[#FF3040] via-[#7A0008] to-[#FF1E2D]/70 shadow-[0_28px_80px_-8px_rgba(229,9,20,0.82)] overflow-hidden"
+            className="relative rounded-[1.95rem] sm:rounded-[2.45rem] p-1 overflow-hidden shadow-2xl"
             style={{
+              background: `linear-gradient(135deg, ${safeGlow} 0%, #550006 52%, #F5D393 100%)`,
+              boxShadow: `0 28px 80px -8px ${safeGlow}CC`,
               animationName: logoAnimName,
               animationDuration: `${Math.min(safeDuration, 2600)}ms`,
               animationTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
@@ -232,7 +297,7 @@ export function CinematicIntro({
               loading="eager"
               decoding="sync"
               onError={() => setResolvedLogo(EILIN_LOGO_FALLBACK)}
-              className="w-[clamp(118px,26vw,216px)] aspect-square rounded-[1.65rem] sm:rounded-[2.1rem] object-cover select-none block"
+              className="w-[clamp(116px,26vw,210px)] aspect-square rounded-[1.7rem] sm:rounded-[2.15rem] object-cover select-none block"
               referrerPolicy="no-referrer"
             />
             <div
@@ -240,34 +305,47 @@ export function CinematicIntro({
               className="pointer-events-none absolute inset-y-0 w-24 animate-splash-sheen"
               style={{
                 background:
-                  'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.38) 50%, transparent 100%)',
+                  'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.42) 50%, transparent 100%)',
               }}
             />
           </div>
         </div>
 
-        {/* Creative Admin-Controlled Text Stage ("ايلين" + "عالم الدراما التركية") */}
-        <div dir="rtl" className="flex flex-col items-center gap-3 text-center">
+        {/* Filmstrip Ribbon Tag */}
+        <span className="filmstrip-ribbon px-5 py-1 rounded-sm text-[11px] sm:text-xs font-extrabold tracking-wide text-white shadow-lg">
+          عمل أصلي · جودة 4K HDR
+        </span>
+
+        {/* Admin-Controlled Title & Subtitle Text Effects (generous Arabic line-height) */}
+        <div dir="rtl" className="flex flex-col items-center gap-3 text-center overflow-visible">
           <h1
-            className={`text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-wide drop-shadow-[0_6px_28px_rgba(229,9,20,0.72)] ${activeTextClass}`}
-            style={{animationDelay: '220ms'}}
+            className={`${TITLE_SIZE_CLASS[textSize]} font-black leading-[1.35] py-1 px-2 text-white tracking-wide ${activeTitleClass}`}
+            style={{
+              animationDelay: '220ms',
+              filter: `drop-shadow(0 6px 28px ${safeGlow}AA)`,
+            }}
           >
             {cleanTitle}
           </h1>
 
-          {/* Accent Divider Line */}
+          {/* Gold-Crimson Accent Divider */}
           <div
             aria-hidden="true"
-            className="w-24 sm:w-36 h-[2px] rounded-full bg-gradient-to-r from-transparent via-[#FF2A38] to-transparent animate-splash-beam"
+            className="w-28 sm:w-44 h-[2px] rounded-full animate-splash-beam"
+            style={{
+              background: `linear-gradient(90deg, transparent, ${safeGlow}, #F5D393, ${safeGlow}, transparent)`,
+            }}
           />
 
           {isWordLevel ? (
-            <p className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-base sm:text-xl lg:text-2xl font-bold text-red-50/95 drop-shadow-[0_3px_16px_rgba(0,0,0,0.95)]">
+            <p
+              className={`flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 font-bold leading-[1.45] py-0.5 text-red-50/95 drop-shadow-[0_3px_16px_rgba(0,0,0,0.95)] ${SUBTITLE_SIZE_CLASS[textSize]}`}
+            >
               {subtitleWords.map((word, idx) => (
                 <span
                   key={`${word}-${idx}`}
-                  className={`inline-block ${activeTextClass}`}
-                  style={{animationDelay: `${500 + idx * 160}ms`}}
+                  className={`inline-block py-0.5 ${activeTextClass}`}
+                  style={{animationDelay: `${480 + idx * 150}ms`}}
                 >
                   {word}
                 </span>
@@ -275,8 +353,8 @@ export function CinematicIntro({
             </p>
           ) : (
             <p
-              className={`text-base sm:text-xl lg:text-2xl font-bold text-red-50/95 drop-shadow-[0_3px_16px_rgba(0,0,0,0.95)] ${activeTextClass}`}
-              style={{animationDelay: '520ms'}}
+              className={`font-bold leading-[1.45] py-1 px-2 text-red-50/95 drop-shadow-[0_3px_16px_rgba(0,0,0,0.95)] ${SUBTITLE_SIZE_CLASS[textSize]} ${activeTextClass}`}
+              style={{animationDelay: '500ms'}}
             >
               {subtitle}
             </p>

@@ -297,6 +297,12 @@
         "introDurationMs": {"type": "number"},
         "introSubtitle": {"type": "string", "maxLength": 140},
         "introEffect": {"type": "string", "maxLength": 64},
+        "introTextEffect": {"type": "string", "maxLength": 64},
+        "introTitleEffect": {"type": "string", "maxLength": 64},
+        "introGlowColor": {"type": "string", "maxLength": 20},
+        "introTextSize": {"type": "string", "enum": ["sm", "md", "lg"]},
+        "introShowFilmstrip": {"type": "boolean"},
+        "introVideoUrl": {"type": "string", "maxLength": 600},
         "heroRotateMs": {"type": "number"},
         "autoPlayNextEpisode": {"type": "boolean"},
         "showPlayerWatermark": {"type": "boolean"},
@@ -312,8 +318,11 @@
           "type": "string",
           "enum": ["none", "rounded", "circle", "glass", "crimson"]
         },
+        "logoText": {"type": "object"},
         "syncIntervalMinutes": {"type": "number"},
         "externalAppBanner": {"type": "string", "maxLength": 180},
+        "appDownloadUrl": {"type": "string", "maxLength": 500},
+        "configUpdatedAt": {"type": "number"},
         "updatedAt": {"type": "string", "format": "date-time"}
       },
       "required": ["siteName", "updatedAt"]

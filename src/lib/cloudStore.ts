@@ -628,6 +628,15 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
     introSubtitle: clampStr(settings.introSubtitle, 140),
     introEffect: clampStr(settings.introEffect, 64) || 'crimson-burst',
     introTextEffect: clampStr(settings.introTextEffect, 64) || 'word-cascade',
+    introTitleEffect: clampStr(settings.introTitleEffect, 64) || 'gold-shimmer',
+    introGlowColor: /^#[0-9a-fA-F]{3,8}$/.test((settings.introGlowColor || '').trim())
+      ? settings.introGlowColor!.trim()
+      : '#FF1E2D',
+    introTextSize: ['sm', 'md', 'lg'].includes(settings.introTextSize || '')
+      ? settings.introTextSize
+      : 'md',
+    introShowFilmstrip:
+      typeof settings.introShowFilmstrip === 'boolean' ? settings.introShowFilmstrip : true,
     introVideoUrl: safeAssetOrHttpUrl(settings.introVideoUrl, 600),
     heroRotateMs: clampNum(settings.heroRotateMs, 3000, 20000),
     autoPlayNextEpisode: Boolean(settings.autoPlayNextEpisode),
@@ -657,6 +666,10 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
       const raw = clampStr(settings.appDownloadUrl, 500);
       return /^https?:\/\//i.test(raw) ? raw : '';
     })(),
+    configUpdatedAt:
+      typeof settings.configUpdatedAt === 'number' && Number.isFinite(settings.configUpdatedAt)
+        ? settings.configUpdatedAt
+        : Date.now(),
     updatedAt: serverTimestamp(),
   };
   try {
