@@ -91,7 +91,56 @@ export function normalizeSiteSettings(
       typeof incoming.introShowFilmstrip === 'boolean'
         ? incoming.introShowFilmstrip
         : fallback.introShowFilmstrip ?? true,
+    introRibbonText:
+      typeof incoming.introRibbonText === 'string'
+        ? incoming.introRibbonText
+        : fallback.introRibbonText ?? 'عمل أصلي · جودة 4K HDR',
+    introShowRibbon:
+      typeof incoming.introShowRibbon === 'boolean'
+        ? incoming.introShowRibbon
+        : fallback.introShowRibbon ?? true,
+    introShowLogo:
+      typeof incoming.introShowLogo === 'boolean'
+        ? incoming.introShowLogo
+        : fallback.introShowLogo ?? true,
+    introLogoScale:
+      typeof incoming.introLogoScale === 'number' && Number.isFinite(incoming.introLogoScale)
+        ? Math.max(0.65, Math.min(1.45, incoming.introLogoScale))
+        : fallback.introLogoScale ?? 1,
+    introBgOverlayOpacity:
+      typeof incoming.introBgOverlayOpacity === 'number' &&
+      Number.isFinite(incoming.introBgOverlayOpacity)
+        ? Math.max(0.2, Math.min(0.95, incoming.introBgOverlayOpacity))
+        : fallback.introBgOverlayOpacity ?? 0.72,
+    introVideoOpacity:
+      typeof incoming.introVideoOpacity === 'number' && Number.isFinite(incoming.introVideoOpacity)
+        ? Math.max(0.15, Math.min(1, incoming.introVideoOpacity))
+        : fallback.introVideoOpacity ?? 0.72,
+    introBackdropUrl:
+      typeof incoming.introBackdropUrl === 'string'
+        ? incoming.introBackdropUrl.trim()
+        : fallback.introBackdropUrl ?? '',
+    introShowDivider:
+      typeof incoming.introShowDivider === 'boolean'
+        ? incoming.introShowDivider
+        : fallback.introShowDivider ?? true,
+    introShowSkipButton:
+      typeof incoming.introShowSkipButton === 'boolean'
+        ? incoming.introShowSkipButton
+        : fallback.introShowSkipButton ?? false,
+    introOncePerSession:
+      typeof incoming.introOncePerSession === 'boolean'
+        ? incoming.introOncePerSession
+        : fallback.introOncePerSession ?? false,
     logoText: resolvedLogoText,
+    siteControls: {
+      ...(fallback.siteControls || {}),
+      ...(incoming.siteControls || {}),
+      sectionTitles: {
+        ...(fallback.siteControls?.sectionTitles || {}),
+        ...(incoming.siteControls?.sectionTitles || {}),
+      },
+    },
     configUpdatedAt: Math.max(incomingTs, fallbackTs) || undefined,
     appDownloadUrl: (() => {
       const candidate = (incoming.appDownloadUrl ?? fallback.appDownloadUrl ?? '').trim();

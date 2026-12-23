@@ -25,6 +25,13 @@ import {
 } from './server/externalSources.ts';
 import {groupEpisodesBySeason} from './server/seasonHelper.ts';
 import {
+  findActorWorks,
+  getActorIndexStats,
+  recordWorkCast,
+  runActorIndexScan,
+  searchIndexedActors,
+} from './server/actorIndex.ts';
+import {
   addOrUpdateCuratedItem,
   bumpPlatformRevision,
   customEntryToMediaItem,
@@ -1305,9 +1312,15 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
       '';
     const story = $('.singleSeries .story').text().replace(/\s+/g, ' ').trim();
     const cast: string[] = [];
+    const castLinks: Array<{name: string; url?: string}> = [];
     $('.singleSeries .tax a').each((_, el) => {
       const name = $(el).text().replace(/،/g, '').trim();
-      if (name) cast.push(name);
+      const rawHref = $(el).attr('href');
+      const actorHref = rawHref ? normalizeUrl(rawHref) : undefined;
+      if (name) {
+        cast.push(name);
+        castLinks.push({name, url: actorHref});
+      }
     });
 
     // Pull ALL episodes across paginated series pages (supports 100+ episode archived dramas)
@@ -1342,9 +1355,22 @@ async function loadSeriesDetail(url: string): Promise<SeriesDetail> {
       cover,
       story,
       cast,
+      castLinks,
       episodes: grouped.orderedEpisodes,
       seasons: grouped.seasons,
     };
+    if (castLinks.length > 0) {
+      recordWorkCast(
+        {
+          id: Buffer.from(url).toString('base64url'),
+          title,
+          url,
+          poster: cover,
+          type: 'series',
+        },
+        castLinks,
+      );
+    }
     setCached(cacheKey, detail, 5 * 60 * 1000);
     return detail;
   } catch (err) {
@@ -1461,9 +1487,15 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
 
       const story = $('.singleSeries .story').text().replace(/\s+/g, ' ').trim();
       const cast: string[] = [];
+      const castLinks: Array<{name: string; url?: string}> = [];
       $('.singleSeries .tax a').each((_, el) => {
         const name = $(el).text().replace(/،/g, '').trim();
-        if (name) cast.push(name);
+        const rawHref = $(el).attr('href');
+        const actorHref = rawHref ? normalizeUrl(rawHref) : undefined;
+        if (name) {
+          cast.push(name);
+          castLinks.push({name, url: actorHref});
+        }
       });
 
       let servers: WatchServer[] = [];
@@ -1558,13 +1590,19 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
       servers = servers.sort((a, b) => a.priority - b.priority);
 
       let episodes = sortEpisodesAscending(parseArticles(html));
+      let watchSeasons = undefined;
       if (episodes.length === 0 && seriesUrl) {
         try {
           const seriesData = await loadSeriesDetail(seriesUrl);
           episodes = seriesData.episodes;
+          watchSeasons = seriesData.seasons;
         } catch {
           // Ignore if series page unavailable
         }
+      } else if (episodes.length > 0) {
+        const groupedWatch = groupEpisodesBySeason(episodes, seriesTitle || title);
+        episodes = groupedWatch.orderedEpisodes;
+        watchSeasons = groupedWatch.seasons;
       }
 
       let nextEpisode: MediaItem | null = null;
@@ -1578,19 +1616,35 @@ async function loadWatchDetail(url: string, bypassCache = false): Promise<WatchD
 
       const epMatch = title.match(/الحلقة\s+(\d+)/);
       const episodeNumber = epMatch ? epMatch[1] : undefined;
+      const itemType = inferTypeFromUrl(url) === 'movie' ? 'movie' : 'episode';
+
+      if (castLinks.length > 0) {
+        recordWorkCast(
+          {
+            id: Buffer.from(seriesUrl || url).toString('base64url'),
+            title: seriesTitle || title,
+            url: seriesUrl || url,
+            poster,
+            type: itemType === 'movie' ? 'movie' : 'series',
+          },
+          castLinks,
+        );
+      }
 
       const detail: WatchDetail = {
         title,
         url,
-        type: inferTypeFromUrl(url) === 'movie' ? 'movie' : 'episode',
+        type: itemType,
         poster,
         story,
         cast,
+        castLinks,
         seriesTitle,
         seriesUrl,
         episodeNumber,
         servers,
         episodes,
+        seasons: watchSeasons,
         nextEpisode,
         prevEpisode,
       };
@@ -1811,6 +1865,7 @@ async function createServer() {
     verifyPermanentApiKey,
     subscribePlatformUpdates,
   });
+  app.use('/api/v4', contentApiRouter);
   app.use('/api/v3', contentApiRouter);
   app.use('/api/v2', contentApiRouter);
   app.use('/api/v1', contentApiRouter);
@@ -1836,6 +1891,18 @@ async function createServer() {
       },
       getPlatformRevision,
       subscribePlatformUpdates,
+      findActorWorks: async (name: string, actorUrl?: string) => {
+        const snap = getAdminSnapshot();
+        return findActorWorks(name, actorUrl, {
+          originHost: new URL(BASE_URL).hostname,
+          fetchTextWithRetry,
+          parseArticles,
+          detectMaxPageNumber,
+          customMedia: snap.customMedia,
+          loadHomeCatalog: () => loadHomeCatalog(false),
+          hiddenUrlSet: new Set(snap.hiddenUrls.map((u) => canonicalUrl(u))),
+        });
+      },
     }),
   );
 
@@ -2224,15 +2291,40 @@ async function createServer() {
           60,
         );
       }
-      if (jobId === 'api_v3_gateway' || jobId === 'all') {
+      if (jobId === 'api_v4_gateway' || jobId === 'api_v3_gateway' || jobId === 'all') {
         const start = Date.now();
         const rev = getPlatformRevision();
         recordAutomationRun(
-          'api_v3_gateway',
+          'api_v4_gateway',
           'ok',
-          `تم تحديث بوابة API v3.0.0 ومواصفات OpenAPI 3.1.1 و SDK (إصدار #${rev})`,
+          `تم تحديث بوابة API v4.0.0 ومواصفات OpenAPI 3.1.2 و SDK (إصدار #${rev})`,
           Date.now() - start,
           60,
+        );
+        if (jobId === 'api_v3_gateway' || jobId === 'all') {
+          recordAutomationRun(
+            'api_v3_gateway',
+            'ok',
+            `مسار توافق API v3.0 محدث تلقائياً (إصدار #${rev})`,
+            Date.now() - start,
+            60,
+          );
+        }
+      }
+      if (jobId === 'actor_index' || jobId === 'all') {
+        const start = Date.now();
+        markAutomationJobRunning('actor_index', true);
+        const scan = await runActorIndexScan({
+          loadHomeCatalog: () => loadHomeCatalog(false),
+          loadSeriesDetail,
+          maxItems: 24,
+        });
+        recordAutomationRun(
+          'actor_index',
+          'ok',
+          `تم فحص ${scan.scanned} مسلسل وفهرسة ${scan.actorsCount} ممثل بأعمالهم`,
+          Date.now() - start,
+          600,
         );
       }
       res.json({ok: true, ...getAutomationOverview()});
@@ -2250,9 +2342,16 @@ async function createServer() {
       memoryCache.delete('home_catalog_v1');
       await loadHomeCatalog(true).catch(() => null);
       recordAutomationRun(
+        'api_v4_gateway',
+        'ok',
+        `مزامنة OpenAPI 3.1.2 و SDK v4.0 بعد استرجاع القاعدة (#${result.revision})`,
+        1,
+        60,
+      );
+      recordAutomationRun(
         'api_v3_gateway',
         'ok',
-        `مزامنة OpenAPI 3.1.1 و SDK بعد استرجاع القاعدة (#${result.revision})`,
+        `تحديث مسار التوافق v3 بعد استرجاع القاعدة (#${result.revision})`,
         1,
         60,
       );
@@ -2385,6 +2484,35 @@ async function createServer() {
     if (!q) return res.json({items: []});
     const items = await searchCatalog(q);
     res.json({items});
+  });
+
+  app.get('/api/actors', (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const actors = searchIndexedActors(q, 30);
+    res.json({ok: true, actors, ...getActorIndexStats()});
+  });
+
+  app.get('/api/actor', async (req, res) => {
+    const name = String(req.query.name || '').trim();
+    const actorUrl = String(req.query.url || '').trim() || undefined;
+    if (!name) {
+      return res.status(400).json({ok: false, error: 'اسم الممثل مطلوب'});
+    }
+    try {
+      const snap = getAdminSnapshot();
+      const result = await findActorWorks(name, actorUrl, {
+        originHost: new URL(BASE_URL).hostname,
+        fetchTextWithRetry,
+        parseArticles,
+        detectMaxPageNumber,
+        customMedia: snap.customMedia,
+        loadHomeCatalog: () => loadHomeCatalog(false),
+        hiddenUrlSet: new Set(snap.hiddenUrls.map((u) => canonicalUrl(u))),
+      });
+      res.json(result);
+    } catch {
+      res.status(502).json({ok: false, error: 'تعذر جلب أعمال هذا الممثل حالياً'});
+    }
   });
 
   app.get('/api/series', async (req, res) => {
@@ -2826,9 +2954,16 @@ async function createServer() {
         if (changed) {
           const ev = bumpPlatformRevision('catalog');
           recordAutomationRun(
+            'api_v4_gateway',
+            'ok',
+            `تحديث تلقائي لبوابة API v4.0.0 و ETag (#${ev.revision})`,
+            1,
+            60,
+          );
+          recordAutomationRun(
             'api_v3_gateway',
             'ok',
-            `تحديث تلقائي لبوابة API v3.0.0 و ETag (#${ev.revision})`,
+            `تحديث تلقائي لمسار توافق v3 (#${ev.revision})`,
             1,
             60,
           );
@@ -2895,14 +3030,43 @@ async function createServer() {
       }
     };
 
+    const syncActorIndexInBackground = async () => {
+      const startedAt = Date.now();
+      markAutomationJobRunning('actor_index', true);
+      try {
+        const scan = await runActorIndexScan({
+          loadHomeCatalog: () => loadHomeCatalog(false),
+          loadSeriesDetail,
+          maxItems: 14,
+        });
+        recordAutomationRun(
+          'actor_index',
+          'ok',
+          `تم فحص ${scan.scanned} عمل · إجمالي ${scan.actorsCount} ممثل مفهرس`,
+          Date.now() - startedAt,
+          600,
+        );
+      } catch (err) {
+        recordAutomationRun(
+          'actor_index',
+          'warn',
+          err instanceof Error ? err.message : 'تأجيل فهرسة الممثلين للدورة القادمة',
+          Date.now() - startedAt,
+          600,
+        );
+      }
+    };
+
     triggerUpstreamSyncJob = syncCatalogInBackground;
     triggerExternalSourcesJob = syncExternalSourcesInBackground;
 
     // Warm immediately after boot, then silently auto-sync continuously
     setTimeout(() => void syncCatalogInBackground(false), 350);
     setTimeout(() => void syncExternalSourcesInBackground(), 5000);
+    setTimeout(() => void syncActorIndexInBackground(), 9000);
     setInterval(() => void syncCatalogInBackground(false), 30 * 1000);
     setInterval(() => void syncExternalSourcesInBackground(), 120 * 1000);
+    setInterval(() => void syncActorIndexInBackground(), 600 * 1000);
   });
 }
 

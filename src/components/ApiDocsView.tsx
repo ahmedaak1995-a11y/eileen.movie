@@ -31,13 +31,13 @@ type CodeLang = 'flutter' | 'kotlin' | 'swift' | 'js';
 
 export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: ApiDocsViewProps) {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const baseUrl = `${origin}/api/v3`;
+  const baseUrl = `${origin}/api/v4`;
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sampleSeriesId, setSampleSeriesId] = useState<string>('');
   const [sampleWatchId, setSampleWatchId] = useState<string>('');
   const [activeEndpointId, setActiveEndpointId] = useState<string>('bootstrap');
-  const [testUrl, setTestUrl] = useState<string>('/api/v3/bootstrap');
+  const [testUrl, setTestUrl] = useState<string>('/api/v4/bootstrap');
   const [testApiKey, setTestApiKey] = useState<string>(permanentApiKey);
   const [testLoading, setTestLoading] = useState(false);
   const [testResponse, setTestResponse] = useState<string>('');
@@ -55,7 +55,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
     const headers: Record<string, string> = {};
     if (testApiKey.trim()) headers['X-API-Key'] = testApiKey.trim();
 
-    fetch('/api/v3/home', {headers})
+    fetch('/api/v4/home', {headers})
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
         if (!active || !json?.ok || !json?.data) return;
@@ -172,7 +172,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
       method: 'GET',
       path: '/health',
       title: 'فحص حالة واتصال الـ API',
-      description: 'يعيد حالة الخادم وإصدار v3.0.0 ومدة التشغيل للتحقق الفوري من الاتصال.',
+      description: 'يعيد حالة الخادم وإصدار v4.0.0 ومدة التشغيل للتحقق الفوري من الاتصال.',
       samplePath: '/health',
     },
   ];
@@ -189,7 +189,7 @@ export function ApiDocsView({onBack, embedded = false, permanentApiKey = ''}: Ap
 
   const runLiveTest = useCallback(
     async (ep: EndpointDef) => {
-      const path = `/api/v3${ep.samplePath}`;
+      const path = `/api/v4${ep.samplePath}`;
       setActiveEndpointId(ep.id);
       setTestUrl(path);
       setTestLoading(true);
@@ -356,13 +356,13 @@ export async function fetchPlaybackStream(id) {
         <div className="xl:col-span-8 rounded-2xl bg-[#10080A] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <span className="text-xs font-semibold text-rose-400">
-              رابط الأساس المحدّث (API v3.0.0 Base URL)
+              رابط الأساس المحدّث (API v4.0.0 Base URL)
             </span>
             <p dir="ltr" className="font-mono text-sm sm:text-base text-white truncate select-all">
               {baseUrl}
             </p>
             <p className="text-[11px] text-zinc-500">
-              يدعم RFC 9457 للأخطاء و<code dir="ltr">Server-Timing</code> و<code dir="ltr">X-Request-Id</code>، بينما <code dir="ltr">/api/v2</code> و<code dir="ltr">/api/v1</code> يعملان بالتوازي دون انقطاع.
+              يدعم RFC 9457 للأخطاء و<code dir="ltr">Server-Timing</code> و<code dir="ltr">X-Request-Id</code>، بينما <code dir="ltr">/api/v3</code> و<code dir="ltr">/api/v2</code> و<code dir="ltr">/api/v1</code> يعملون بالتوازي دون انقطاع.
             </p>
           </div>
           <button
@@ -371,7 +371,7 @@ export async function fetchPlaybackStream(id) {
             className="btn-crimson-primary tv-focusable shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-lg cursor-pointer"
           >
             {copiedId === 'base-url' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedId === 'base-url' ? 'تم النسخ' : 'نسخ رابط API v3'}</span>
+            <span>{copiedId === 'base-url' ? 'تم النسخ' : 'نسخ رابط API v4'}</span>
           </button>
         </div>
 
@@ -395,7 +395,7 @@ export async function fetchPlaybackStream(id) {
       <div className="rounded-2xl bg-[#100608] border border-white/[0.08] p-4 sm:p-5 space-y-3">
         <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-white">
           <FileCode2 className="w-4 h-4 text-rose-400" />
-          <span>ملفات الربط الجاهزة للتطبيق — الإصدار الثالث (SDK v3.0.0)</span>
+          <span>ملفات الربط الجاهزة للتطبيق — الإصدار الرابع (SDK v4.0.0)</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
           {[

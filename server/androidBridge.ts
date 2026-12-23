@@ -27,6 +27,16 @@ export interface AndroidBridgeDeps {
   onLiveClientChange?: (delta: 1 | -1) => void;
   getPlatformRevision: () => number;
   subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
+  findActorWorks?: (
+    name: string,
+    actorUrl?: string,
+  ) => Promise<{
+    name: string;
+    total: number;
+    seriesCount: number;
+    moviesCount: number;
+    works: MediaItem[];
+  }>;
 }
 
 const VALID_CATEGORIES = new Set<CatalogCategory>(['latest', 'series', 'movies', 'archive']);
@@ -141,7 +151,7 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
     const reqOrigin = req.get('origin');
     const hostOrigin = sanitizeOrigin(req);
 
-    res.setHeader('X-Eilin-Android-Bridge', '3.1');
+    res.setHeader('X-Eilin-Android-Bridge', '4.0');
     res.setHeader('X-Eilin-Auth-Mode', 'permanent-x-api-key');
 
     // Only reflect same-origin when key-based auth is active (never wildcard on authenticated routes)
@@ -224,7 +234,9 @@ export function createAndroidBridgeRouter(deps: AndroidBridgeDeps): Router {
             {
               packageName: bridge.packageName,
               siteName: settings.siteName,
+              apiVersion: '4.0.0',
               baseUrl: `${origin}/api/android/`,
+              apiV4BaseUrl: `${origin}/api/v4/`,
               apiV3BaseUrl: `${origin}/api/v3/`,
               apiV2BaseUrl: `${origin}/api/v2/`,
               silentSyncUrl: `${origin}/api/android/silent-sync`,
@@ -899,7 +911,36 @@ class EilinTvMainActivity : AppCompatActivity() {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 userAgentString = "${'$'}userAgentString EilinAndroidTV/1.0 Media3/1.11.2"
             }
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                private var customView: View? = null
+                private var customViewCallback: CustomViewCallback? = null
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) return
+                    customView = view
+                    customViewCallback = callback
+                    val decor = window.decorView as? android.widget.FrameLayout ?: return
+                    decor.addView(
+                        view,
+                        android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    webView.visibility = View.GONE
+                }
+
+                override fun onHideCustomView() {
+                    val view = customView ?: return
+                    val decor = window.decorView as? android.widget.FrameLayout
+                    decor?.removeView(view)
+                    customView = null
+                    customViewCallback?.onCustomViewHidden()
+                    customViewCallback = null
+                    webView.visibility = View.VISIBLE
+                    webView.requestFocus()
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
@@ -920,6 +961,7 @@ class EilinTvMainActivity : AppCompatActivity() {
         }
 
         setContentView(webView)
+        webView.requestFocus()
         EilinSilentSyncWorker.schedule(this)
         webView.loadUrl("${origin}")
     }
@@ -927,6 +969,32 @@ class EilinTvMainActivity : AppCompatActivity() {
     private fun isRunningOnTv(): Boolean {
         val uiModeManager = getSystemService(UI_MODE_SERVICE) as UiModeManager
         return uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun isGoogleTvDevice(): Boolean {
+        val pm = packageManager
+        return isRunningOnTv() ||
+            pm.hasSystemFeature("android.software.leanback") ||
+            pm.hasSystemFeature("com.google.android.tv")
+    }
+
+    private fun dispatchWebKey(keyName: String) {
+        val safeKey = JSONObject.quote(keyName)
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new KeyboardEvent('keydown', { key: ${'$'}safeKey, bubbles: true, cancelable: true }));",
+            null
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.requestFocus()
+    }
+
+    override fun onPause() {
+        webView.onPause()
+        super.onPause()
     }
 
     inner class Media3JsBridge {
@@ -937,7 +1005,10 @@ class EilinTvMainActivity : AppCompatActivity() {
         fun getVersion(): String = "1.11.2"
 
         @JavascriptInterface
-        fun isTvDevice(): Boolean = isRunningOnTv()
+        fun getApiVersion(): String = "4.0.0"
+
+        @JavascriptInterface
+        fun isTvDevice(): Boolean = isGoogleTvDevice()
 
         @JavascriptInterface
         fun play(payloadJson: String): Boolean {
@@ -952,13 +1023,65 @@ class EilinTvMainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            // Send clean GoBack key to Eilin web spatial navigation so overlays/pages close properly
-            webView.evaluateJavascript(
-                "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }));",
-                null
-            )
-            return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                    dispatchWebKey("GoBack")
+                    return true
+                }
+                KeyEvent.KEYCODE_SEARCH -> {
+                    dispatchWebKey("Search")
+                    return true
+                }
+                KeyEvent.KEYCODE_MENU -> {
+                    dispatchWebKey("ContextMenu")
+                    return true
+                }
+                KeyEvent.KEYCODE_BOOKMARK, KeyEvent.KEYCODE_STAR -> {
+                    dispatchWebKey("FavoriteStore0")
+                    return true
+                }
+                KeyEvent.KEYCODE_INFO -> {
+                    dispatchWebKey("Info")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    dispatchWebKey("MediaPlayPause")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    dispatchWebKey("MediaPlay")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    dispatchWebKey("MediaPause")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    dispatchWebKey("MediaFastForward")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    dispatchWebKey("MediaRewind")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    dispatchWebKey("MediaTrackNext")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    dispatchWebKey("MediaTrackPrevious")
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    dispatchWebKey("ChannelUp")
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    dispatchWebKey("ChannelDown")
+                    return true
+                }
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -1044,9 +1167,11 @@ dependencies {
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-<!-- Enable installation on ALL Android Phones, Tablets, Android TV & TV Boxes -->
+<!-- Enable installation on ALL Android Phones, Tablets, Android TV & Google TV Boxes -->
 <uses-feature android:name="android.software.leanback" android:required="false" />
 <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+<uses-feature android:name="android.hardware.faketouch" android:required="false" />
+<uses-feature android:name="android.hardware.dpad" android:required="false" />
 
 <application
     android:hardwareAccelerated="true"
@@ -1054,12 +1179,12 @@ dependencies {
     android:supportsRtl="true"
     android:banner="@drawable/tv_banner">
 
-    <!-- Main Host Activity (WebView + Native Media3 JS Bridge) -->
+    <!-- Main Host Activity (WebView + Native Media3 JS Bridge + Google TV & Android TV Remote) -->
     <activity
         android:name=".EilinTvMainActivity"
         android:exported="true"
         android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-        android:screenOrientation="landscape">
+        android:screenOrientation="unspecified">
         <intent-filter>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -1315,6 +1440,12 @@ dependencies {
           coverProxyUrl: proxyImg(origin, absCover),
           story: detail.story || '',
           cast: detail.cast,
+          castLinks: detail.castLinks || [],
+          seasons: (detail.seasons || []).map((s) => ({
+            number: s.number,
+            label: s.label,
+            episodes: s.episodes.map((ep) => formatAndroidItem(ep, origin)),
+          })),
           episodes: detail.episodes.map((ep) => formatAndroidItem(ep, origin)),
         },
       });
@@ -1411,6 +1542,28 @@ dependencies {
       });
     } catch {
       res.status(502).json({ok: false, error: 'تعذر إتمام البحث'});
+    }
+  });
+
+  router.get('/actor', async (req, res) => {
+    const name = String(req.query.name || '').trim().slice(0, 120);
+    const actorUrl = String(req.query.url || '').trim() || undefined;
+    if (!name || !deps.findActorWorks) {
+      return res.status(400).json({ok: false, error: 'اسم الممثل مطلوب'});
+    }
+    try {
+      const origin = sanitizeOrigin(req);
+      const result = await deps.findActorWorks(name, actorUrl);
+      res.json({
+        ok: true,
+        name: result.name,
+        total: result.total,
+        seriesCount: result.seriesCount,
+        moviesCount: result.moviesCount,
+        works: result.works.map((i) => formatAndroidItem(i, origin)),
+      });
+    } catch {
+      res.status(502).json({ok: false, error: 'تعذر جلب أعمال الممثل'});
     }
   });
 

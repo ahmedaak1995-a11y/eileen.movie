@@ -2040,7 +2040,7 @@ export function AdminDashboard({
                           <input
                             type="range"
                             min={1800}
-                            max={8000}
+                            max={12000}
                             step={200}
                             value={settingsDraft.introDurationMs}
                             onChange={(e) =>
@@ -2053,35 +2053,192 @@ export function AdminDashboard({
                           />
                         </div>
                       </div>
-                      <label className="flex items-center justify-between pt-1 cursor-pointer">
-                        <span className="text-xs sm:text-sm text-zinc-200">
-                          إظهار إطار شريط السينما (Filmstrip) داخل الانترو
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={settingsDraft.introShowFilmstrip ?? true}
-                          onChange={(e) =>
-                            setSettingsDraft({
-                              ...settingsDraft,
-                              introShowFilmstrip: e.target.checked,
-                            })
-                          }
-                          className="w-5 h-5 accent-rose-600 cursor-pointer"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between pt-1 cursor-pointer">
-                        <span className="text-xs sm:text-sm text-zinc-200">
-                          تفعيل الانترو السينمائي عند التشغيل
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={settingsDraft.introEnabled}
-                          onChange={(e) =>
-                            setSettingsDraft({...settingsDraft, introEnabled: e.target.checked})
-                          }
-                          className="w-5 h-5 accent-rose-600 cursor-pointer"
-                        />
-                      </label>
+
+                      {/* Expanded Complete Intro Controls */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">نص شريط التاج العلوي</label>
+                          <input
+                            type="text"
+                            value={settingsDraft.introRibbonText ?? 'عمل أصلي · جودة 4K HDR'}
+                            onChange={(e) =>
+                              setSettingsDraft({...settingsDraft, introRibbonText: e.target.value})
+                            }
+                            className="w-full min-h-[38px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">رابط خلفية الانترو البديلة (اختياري)</label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            placeholder="/assets/splash-backdrop-4k.jpg"
+                            value={settingsDraft.introBackdropUrl || ''}
+                            onChange={(e) =>
+                              setSettingsDraft({...settingsDraft, introBackdropUrl: e.target.value})
+                            }
+                            className="w-full min-h-[38px] px-3 rounded-xl bg-[#050304] border border-white/10 text-xs text-white font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">
+                            حجم الشعار: <span className="font-mono-nums text-rose-300">{Math.round((settingsDraft.introLogoScale ?? 1) * 100)}%</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0.65}
+                            max={1.45}
+                            step={0.05}
+                            value={settingsDraft.introLogoScale ?? 1}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introLogoScale: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600 cursor-pointer"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">
+                            وضوح الفيديو: <span className="font-mono-nums text-rose-300">{Math.round((settingsDraft.introVideoOpacity ?? 0.72) * 100)}%</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={1}
+                            step={0.05}
+                            value={settingsDraft.introVideoOpacity ?? 0.72}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introVideoOpacity: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600 cursor-pointer"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] text-zinc-400">
+                            تعتيم الخلفية: <span className="font-mono-nums text-rose-300">{Math.round((settingsDraft.introBgOverlayOpacity ?? 0.72) * 100)}%</span>
+                          </label>
+                          <input
+                            type="range"
+                            min={0.2}
+                            max={0.95}
+                            step={0.05}
+                            value={settingsDraft.introBgOverlayOpacity ?? 0.72}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introBgOverlayOpacity: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-rose-600 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">تفعيل الانترو عند التشغيل</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introEnabled}
+                            onChange={(e) =>
+                              setSettingsDraft({...settingsDraft, introEnabled: e.target.checked})
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">إظهار إطار شريط السينما</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introShowFilmstrip ?? true}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introShowFilmstrip: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">إظهار الشعار داخل الانترو</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introShowLogo ?? true}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introShowLogo: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">إظهار الشريط العلوي (4K)</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introShowRibbon ?? true}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introShowRibbon: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">إظهار الفاصل الذهبي</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introShowDivider ?? true}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introShowDivider: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-white/[0.07] cursor-pointer">
+                          <span className="text-zinc-200">عرض الانترو مرة واحدة للجلسة</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introOncePerSession ?? false}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introOncePerSession: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                        <label className="sm:col-span-2 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#050304] border border-amber-500/20 cursor-pointer">
+                          <span className="text-amber-200 font-semibold">إظهار كلمة «تخطي» في الانترو (مخفية افتراضياً)</span>
+                          <input
+                            type="checkbox"
+                            checked={settingsDraft.introShowSkipButton ?? false}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                introShowSkipButton: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-rose-600 cursor-pointer"
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     {/* Player Basics & Live Watermark Preview */}
@@ -2136,6 +2293,226 @@ export function AdminDashboard({
                             className="w-4 h-4 accent-rose-600"
                           />
                         </label>
+                      </div>
+
+                      {/* Full Site-Wide Controls Panel */}
+                      <div className="pt-3 border-t border-white/[0.08] space-y-3">
+                        <h3 className="text-xs font-extrabold text-[#F5D393]">
+                          تحكم كامل بكل مفاصل المنصة والأقسام
+                        </h3>
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          {(
+                            [
+                              ['showHero', 'إظهار البانر الرئيسي'],
+                              ['showContinueWatching', 'قسم تابع المشاهدة'],
+                              ['showLatestEpisodes', 'قسم أحدث الحلقات'],
+                              ['showAllSeries', 'قسم المسلسلات'],
+                              ['showMovies', 'قسم الأفلام'],
+                              ['showCompletedSeries', 'قسم المسلسلات الكاملة'],
+                              ['showCustomSections', 'الأقسام المستوردة'],
+                              ['showDownloadNav', 'قسم تحميل التطبيق'],
+                              ['showFavoritesNav', 'زر المفضلة'],
+                              ['showSearchButton', 'زر البحث'],
+                              ['showAccountButton', 'زر الحساب السحابي'],
+                              ['showTvClock', 'ساعة التلفاز'],
+                              ['heroShowBadge', 'شارة العمل في البانر'],
+                              ['heroShowDescription', 'وصف العمل في البانر'],
+                            ] as Array<[keyof NonNullable<SiteSettings['siteControls']>, string]>
+                          ).map(([key, label]) => (
+                            <label
+                              key={key}
+                              className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#050304] border border-white/[0.06] cursor-pointer"
+                            >
+                              <span className="text-zinc-200 truncate">{label}</span>
+                              <input
+                                type="checkbox"
+                                checked={(settingsDraft.siteControls?.[key] as boolean | undefined) ?? true}
+                                onChange={(e) =>
+                                  setSettingsDraft({
+                                    ...settingsDraft,
+                                    siteControls: {
+                                      ...(settingsDraft.siteControls || {}),
+                                      [key]: e.target.checked,
+                                    },
+                                  })
+                                }
+                                className="w-3.5 h-3.5 accent-rose-600 shrink-0"
+                              />
+                            </label>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">عنوان أحدث الحلقات</label>
+                            <input
+                              type="text"
+                              value={settingsDraft.siteControls?.sectionTitles?.latestEpisodes ?? 'أحدث الحلقات'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    sectionTitles: {
+                                      ...(settingsDraft.siteControls?.sectionTitles || {}),
+                                      latestEpisodes: e.target.value,
+                                    },
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#050304] border border-white/10 text-xs text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">عنوان المسلسلات</label>
+                            <input
+                              type="text"
+                              value={settingsDraft.siteControls?.sectionTitles?.allSeries ?? 'المسلسلات التركية'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    sectionTitles: {
+                                      ...(settingsDraft.siteControls?.sectionTitles || {}),
+                                      allSeries: e.target.value,
+                                    },
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#050304] border border-white/10 text-xs text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">عنوان الأفلام</label>
+                            <input
+                              type="text"
+                              value={settingsDraft.siteControls?.sectionTitles?.movies ?? 'الأفلام المترجمة'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    sectionTitles: {
+                                      ...(settingsDraft.siteControls?.sectionTitles || {}),
+                                      movies: e.target.value,
+                                    },
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#050304] border border-white/10 text-xs text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">نص حقوق الفوتر</label>
+                            <input
+                              type="text"
+                              value={settingsDraft.siteControls?.footerText ?? 'جميع الحقوق محفوظة لمنصة ايلين'}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    footerText: e.target.value,
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#050304] border border-white/10 text-xs text-white"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Announcement Bar & Maintenance Mode */}
+                        <div className="rounded-xl bg-[#050304] border border-white/[0.08] p-3 space-y-2.5 text-xs">
+                          <label className="flex items-center justify-between gap-2 cursor-pointer">
+                            <span className="font-bold text-zinc-100">شريط إعلاني أعلى المنصة</span>
+                            <input
+                              type="checkbox"
+                              checked={settingsDraft.siteControls?.announcementEnabled ?? false}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    announcementEnabled: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="w-4 h-4 accent-rose-600"
+                            />
+                          </label>
+                          {settingsDraft.siteControls?.announcementEnabled && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                placeholder="نص الإعلان للمشاهدين..."
+                                value={settingsDraft.siteControls?.announcementText || ''}
+                                onChange={(e) =>
+                                  setSettingsDraft({
+                                    ...settingsDraft,
+                                    siteControls: {
+                                      ...(settingsDraft.siteControls || {}),
+                                      announcementText: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="sm:col-span-2 min-h-[36px] px-3 rounded-lg bg-[#10080A] border border-white/10 text-xs text-white"
+                              />
+                              <select
+                                value={settingsDraft.siteControls?.announcementBg || 'crimson'}
+                                onChange={(e) =>
+                                  setSettingsDraft({
+                                    ...settingsDraft,
+                                    siteControls: {
+                                      ...(settingsDraft.siteControls || {}),
+                                      announcementBg: e.target.value as 'crimson' | 'gold' | 'obsidian',
+                                    },
+                                  })
+                                }
+                                className="min-h-[36px] px-2.5 rounded-lg bg-[#10080A] border border-white/10 text-xs text-white"
+                              >
+                                <option value="crimson">قرمزي</option>
+                                <option value="gold">ذهبي</option>
+                                <option value="obsidian">داكن</option>
+                              </select>
+                            </div>
+                          )}
+
+                          <label className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] cursor-pointer">
+                            <span className="font-bold text-amber-300">وضع الصيانة المؤقت</span>
+                            <input
+                              type="checkbox"
+                              checked={settingsDraft.siteControls?.maintenanceMode ?? false}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    maintenanceMode: e.target.checked,
+                                  },
+                                })
+                              }
+                              className="w-4 h-4 accent-amber-500"
+                            />
+                          </label>
+                          {settingsDraft.siteControls?.maintenanceMode && (
+                            <input
+                              type="text"
+                              placeholder="رسالة وضع الصيانة..."
+                              value={settingsDraft.siteControls?.maintenanceMessage || ''}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  siteControls: {
+                                    ...(settingsDraft.siteControls || {}),
+                                    maintenanceMessage: e.target.value,
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[36px] px-3 rounded-lg bg-[#10080A] border border-amber-500/30 text-xs text-white"
+                            />
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-3 gap-2.5">
@@ -3596,6 +3973,15 @@ export function AdminDashboard({
           durationMs={settingsDraft.introDurationMs || 4200}
           siteName={settingsDraft.siteName || 'ايلين'}
           subtitle={settingsDraft.introSubtitle || 'عالم الدراما التركية'}
+          ribbonText={settingsDraft.introRibbonText ?? 'عمل أصلي · جودة 4K HDR'}
+          showRibbon={settingsDraft.introShowRibbon ?? true}
+          showLogo={settingsDraft.introShowLogo ?? true}
+          logoScale={settingsDraft.introLogoScale ?? 1}
+          bgOverlayOpacity={settingsDraft.introBgOverlayOpacity ?? 0.72}
+          videoOpacity={settingsDraft.introVideoOpacity ?? 0.72}
+          backdropUrl={settingsDraft.introBackdropUrl}
+          showDivider={settingsDraft.introShowDivider ?? true}
+          showSkipButton={settingsDraft.introShowSkipButton ?? false}
           logoUrl={settingsDraft.logoUrl || EILIN_LOGO_URL}
           effect={settingsDraft.introEffect || 'crimson-burst'}
           textEffect={settingsDraft.introTextEffect || 'word-cascade'}

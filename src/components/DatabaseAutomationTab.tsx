@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Smartphone,
   UploadCloud,
+  Users,
   XCircle,
 } from 'lucide-react';
 import type {AutomationJobId, AutomationJobStatus, AutomationLogEntry} from '../types.ts';
@@ -68,8 +69,13 @@ const JOB_META: Record<
     icon: Smartphone,
     accent: 'text-rose-400',
   },
+  api_v4_gateway: {
+    label: 'بوابة API v4.0.0 و SDK',
+    icon: Code2,
+    accent: 'text-rose-300',
+  },
   api_v3_gateway: {
-    label: 'بوابة API v3.0.0 و SDK',
+    label: 'بوابة API v3.0.0 (توافق)',
     icon: Code2,
     accent: 'text-violet-400',
   },
@@ -77,6 +83,11 @@ const JOB_META: Record<
     label: 'مزامنة قاعدة Firestore الحقيقية',
     icon: Database,
     accent: 'text-emerald-400',
+  },
+  actor_index: {
+    label: 'فهرس أعمال الممثلين التلقائي',
+    icon: Users,
+    accent: 'text-amber-300',
   },
 };
 

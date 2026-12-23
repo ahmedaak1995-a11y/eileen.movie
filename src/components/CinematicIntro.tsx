@@ -8,8 +8,17 @@ import {
 
 interface CinematicIntroProps {
   backdropPoster?: string;
+  backdropUrl?: string;
   durationMs?: number;
   subtitle?: string;
+  ribbonText?: string;
+  showRibbon?: boolean;
+  showLogo?: boolean;
+  logoScale?: number;
+  bgOverlayOpacity?: number;
+  videoOpacity?: number;
+  showDivider?: boolean;
+  showSkipButton?: boolean;
   siteName?: string;
   logoUrl?: string;
   effect?: IntroEffect;
@@ -59,8 +68,17 @@ const SUBTITLE_SIZE_CLASS: Record<'sm' | 'md' | 'lg', string> = {
 
 export function CinematicIntro({
   backdropPoster,
+  backdropUrl,
   durationMs = 4200,
   subtitle = 'عالم الدراما التركية',
+  ribbonText = 'عمل أصلي · جودة 4K HDR',
+  showRibbon = true,
+  showLogo = true,
+  logoScale = 1,
+  bgOverlayOpacity = 0.72,
+  videoOpacity = 0.72,
+  showDivider = true,
+  showSkipButton = false,
   siteName = 'ايلين',
   logoUrl = EILIN_LOGO_URL,
   effect = 'crimson-burst',
@@ -72,10 +90,11 @@ export function CinematicIntro({
   videoUrl,
   onComplete,
 }: CinematicIntroProps) {
+  const defaultBackdrop = (backdropUrl || '').trim() || UHD_BACKDROP;
   const [exiting, setExiting] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
-  const [backdropSrc, setBackdropSrc] = useState<string>(UHD_BACKDROP);
+  const [backdropSrc, setBackdropSrc] = useState<string>(defaultBackdrop);
   const [resolvedLogo, setResolvedLogo] = useState<string>(logoUrl || EILIN_LOGO_URL);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -83,6 +102,9 @@ export function CinematicIntro({
   const activeTextClass = TEXT_EFFECT_CLASS[textEffect] || TEXT_EFFECT_CLASS['word-cascade'];
   const activeTitleClass = TEXT_EFFECT_CLASS[titleEffect] || TEXT_EFFECT_CLASS['gold-shimmer'];
   const safeGlow = /^#[0-9a-fA-F]{3,8}$/.test(glowColor.trim()) ? glowColor.trim() : '#FF1E2D';
+  const safeLogoScale = Math.max(0.65, Math.min(1.45, Number(logoScale) || 1));
+  const safeOverlayOpacity = Math.max(0.2, Math.min(0.95, Number(bgOverlayOpacity) || 0.72));
+  const safeVideoOpacity = Math.max(0.15, Math.min(1, Number(videoOpacity) || 0.72));
 
   const isWordLevel =
     textEffect === 'word-cascade' ||
@@ -102,10 +124,14 @@ export function CinematicIntro({
   }, [activeVideoUrl]);
 
   useEffect(() => {
-    if (backdropPoster && backdropPoster.includes('-large')) {
+    setBackdropSrc(defaultBackdrop);
+  }, [defaultBackdrop]);
+
+  useEffect(() => {
+    if (backdropPoster && backdropPoster.includes('-large') && !(backdropUrl || '').trim()) {
       setBackdropSrc(backdropPoster);
     }
-  }, [backdropPoster]);
+  }, [backdropPoster, backdropUrl]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -120,7 +146,7 @@ export function CinematicIntro({
     }
   }, [activeVideoUrl, videoFailed]);
 
-  const safeDuration = Math.max(1800, Math.min(8000, durationMs));
+  const safeDuration = Math.max(1800, Math.min(12000, durationMs));
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -198,9 +224,8 @@ export function CinematicIntro({
             onCanPlay={() => setVideoReady(true)}
             onPlaying={() => setVideoReady(true)}
             onError={() => setVideoFailed(true)}
-            className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ${
-              videoReady ? 'opacity-72 scale-[1.03]' : 'opacity-0'
-            }`}
+            className="absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 scale-[1.03]"
+            style={{opacity: videoReady ? safeVideoOpacity : 0}}
           />
         )}
       </div>
@@ -208,13 +233,16 @@ export function CinematicIntro({
       {/* Deep Obsidian + Custom Glow Vignette Scrims */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050304] via-[#0B0205]/45 to-[#050304]/88"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: `linear-gradient(to top, #050304 0%, rgba(11,2,5,${Math.min(0.9, safeOverlayOpacity * 0.62)}) 50%, rgba(5,3,4,${Math.min(0.96, safeOverlayOpacity * 1.15)}) 100%)`,
+        }}
       />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          background: `radial-gradient(circle at 50% 45%, ${safeGlow}33 0%, rgba(5,3,4,0.72) 62%, #050304 100%)`,
+          background: `radial-gradient(circle at 50% 45%, ${safeGlow}33 0%, rgba(5,3,4,${safeOverlayOpacity}) 62%, #050304 100%)`,
         }}
       />
 
@@ -245,17 +273,19 @@ export function CinematicIntro({
         }}
       />
 
-      {/* Skip Intro Button (subtle, accessible for returning TV/mobile viewers) */}
-      <button
-        type="button"
-        onClick={() => {
-          setExiting(true);
-          window.setTimeout(() => onComplete(), 180);
-        }}
-        className="tv-focusable fixed bottom-10 sm:bottom-12 left-5 sm:left-8 z-20 px-4 py-1.5 rounded-full bg-black/45 hover:bg-black/75 border border-white/20 text-xs font-bold text-zinc-200 hover:text-white backdrop-blur-md transition-all cursor-pointer"
-      >
-        تخطي
-      </button>
+      {/* Skip text hidden by default — controlled strictly from Admin Dashboard */}
+      {showSkipButton && (
+        <button
+          type="button"
+          onClick={() => {
+            setExiting(true);
+            window.setTimeout(() => onComplete(), 180);
+          }}
+          className="tv-focusable fixed bottom-10 sm:bottom-12 left-5 sm:left-8 z-20 px-4 py-1.5 rounded-full bg-black/45 hover:bg-black/75 border border-white/20 text-xs font-bold text-zinc-200 hover:text-white backdrop-blur-md transition-all cursor-pointer"
+        >
+          تخطي
+        </button>
+      )}
 
       {/* Center Creative Stage */}
       <div className="relative z-10 w-full max-w-4xl px-6 py-[max(1.5rem,env(safe-area-inset-top))] flex flex-col items-center justify-center gap-5 sm:gap-7">
@@ -269,52 +299,59 @@ export function CinematicIntro({
         />
 
         {/* Metallic Silver + Glowing Crimson Official Logo */}
-        <div className="relative flex items-center justify-center">
+        {showLogo && (
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-3 rounded-[2.4rem] border-2 wm-pulse-ring"
-            style={{borderColor: `${safeGlow}80`}}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-6 rounded-[2.8rem] blur-2xl animate-splash-glow"
-            style={{backgroundColor: `${safeGlow}33`}}
-          />
-          <div
-            className="relative rounded-[1.95rem] sm:rounded-[2.45rem] p-1 overflow-hidden shadow-2xl"
-            style={{
-              background: `linear-gradient(135deg, ${safeGlow} 0%, #550006 52%, #F5D393 100%)`,
-              boxShadow: `0 28px 80px -8px ${safeGlow}CC`,
-              animationName: logoAnimName,
-              animationDuration: `${Math.min(safeDuration, 2600)}ms`,
-              animationTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
-              animationFillMode: 'forwards',
-            }}
+            className="relative flex items-center justify-center"
+            style={{transform: `scale(${safeLogoScale})`}}
           >
-            <img
-              src={resolvedLogo}
-              alt={cleanTitle}
-              loading="eager"
-              decoding="sync"
-              onError={() => setResolvedLogo(EILIN_LOGO_FALLBACK)}
-              className="w-[clamp(116px,26vw,210px)] aspect-square rounded-[1.7rem] sm:rounded-[2.15rem] object-cover select-none block"
-              referrerPolicy="no-referrer"
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-3 rounded-[2.4rem] border-2 wm-pulse-ring"
+              style={{borderColor: `${safeGlow}80`}}
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 w-24 animate-splash-sheen"
-              style={{
-                background:
-                  'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.42) 50%, transparent 100%)',
-              }}
+              className="pointer-events-none absolute -inset-6 rounded-[2.8rem] blur-2xl animate-splash-glow"
+              style={{backgroundColor: `${safeGlow}33`}}
             />
+            <div
+              className="relative rounded-[1.95rem] sm:rounded-[2.45rem] p-1 overflow-hidden shadow-2xl"
+              style={{
+                background: `linear-gradient(135deg, ${safeGlow} 0%, #550006 52%, #F5D393 100%)`,
+                boxShadow: `0 28px 80px -8px ${safeGlow}CC`,
+                animationName: logoAnimName,
+                animationDuration: `${Math.min(safeDuration, 2600)}ms`,
+                animationTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                animationFillMode: 'forwards',
+              }}
+            >
+              <img
+                src={resolvedLogo}
+                alt={cleanTitle}
+                loading="eager"
+                decoding="sync"
+                onError={() => setResolvedLogo(EILIN_LOGO_FALLBACK)}
+                className="w-[clamp(116px,26vw,210px)] aspect-square rounded-[1.7rem] sm:rounded-[2.15rem] object-cover select-none block"
+                referrerPolicy="no-referrer"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 w-24 animate-splash-sheen"
+                style={{
+                  background:
+                    'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.42) 50%, transparent 100%)',
+                }}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Filmstrip Ribbon Tag */}
-        <span className="filmstrip-ribbon px-5 py-1 rounded-sm text-[11px] sm:text-xs font-extrabold tracking-wide text-white shadow-lg">
-          عمل أصلي · جودة 4K HDR
-        </span>
+        {showRibbon && (ribbonText || '').trim() && (
+          <span className="filmstrip-ribbon px-5 py-1 rounded-sm text-[11px] sm:text-xs font-extrabold tracking-wide text-white shadow-lg">
+            {ribbonText.trim()}
+          </span>
+        )}
 
         {/* Admin-Controlled Title & Subtitle Text Effects (generous Arabic line-height) */}
         <div dir="rtl" className="flex flex-col items-center gap-3 text-center overflow-visible">
@@ -329,13 +366,15 @@ export function CinematicIntro({
           </h1>
 
           {/* Gold-Crimson Accent Divider */}
-          <div
-            aria-hidden="true"
-            className="w-28 sm:w-44 h-[2px] rounded-full animate-splash-beam"
-            style={{
-              background: `linear-gradient(90deg, transparent, ${safeGlow}, #F5D393, ${safeGlow}, transparent)`,
-            }}
-          />
+          {showDivider && (
+            <div
+              aria-hidden="true"
+              className="w-28 sm:w-44 h-[2px] rounded-full animate-splash-beam"
+              style={{
+                background: `linear-gradient(90deg, transparent, ${safeGlow}, #F5D393, ${safeGlow}, transparent)`,
+              }}
+            />
+          )}
 
           {isWordLevel ? (
             <p

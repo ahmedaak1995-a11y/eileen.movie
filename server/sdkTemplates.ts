@@ -10,7 +10,7 @@ export function renderSdkTemplate(
   fileId: SdkTemplateId,
   origin: string,
   requiresApiKey: boolean,
-  apiVersionPath: '/api/v3' | '/api/v2' | '/api/v1' = '/api/v3',
+  apiVersionPath: '/api/v4' | '/api/v3' | '/api/v2' | '/api/v1' = '/api/v4',
 ): {filename: string; contentType: string; content: string} {
   const baseUrl = `${origin}${apiVersionPath}`;
   const authNote = requiresApiKey
@@ -20,10 +20,10 @@ export function renderSdkTemplate(
   if (fileId === 'eilin-app-config.json') {
     const manifest = {
       name: 'Eilin App Integration Config',
-      apiVersion: '3.0.0',
-      openApiVersion: '3.1.1',
+      apiVersion: '4.0.0',
+      openApiVersion: '3.1.2',
       baseUrl,
-      compatibleAliases: [`${origin}/api/v2`, `${origin}/api/v1`],
+      compatibleAliases: [`${origin}/api/v3`, `${origin}/api/v2`, `${origin}/api/v1`],
       legacyBaseUrl: `${origin}/api/v1`,
       authRequired: requiresApiKey,
       authHeader: requiresApiKey ? 'X-API-Key' : null,
@@ -896,28 +896,28 @@ public final class EilinAPIClient {
   return {
     filename: 'integration-guide.md',
     contentType: 'text/markdown; charset=utf-8',
-    content: `# دليل ربط التطبيق الخارجي مع منصة ايلين (Eilin API v3.0.0 · OpenAPI 3.1.1)
+    content: `# دليل ربط التطبيق الخارجي مع منصة ايلين (Eilin API v4.0.0 · OpenAPI 3.1.2)
 
-- **Base URL (Latest v3)**: \`${baseUrl}\`
-- **Compatible Aliases**: \`${origin}/api/v2\` · \`${origin}/api/v1\`
-- **OpenAPI 3.1.1 Spec**: \`${baseUrl}/openapi.json\`
-- **Live SSE Auto-Updates**: \`${baseUrl}/updates\`
+- **Base URL (Latest v4)**: \`${origin}/api/v4\`
+- **Compatible Aliases**: \`${origin}/api/v3\` · \`${origin}/api/v2\` · \`${origin}/api/v1\`
+- **OpenAPI 3.1.2 Spec**: \`${origin}/api/v4/openapi.json\`
+- **Live SSE Auto-Updates**: \`${origin}/api/v4/updates\`
 - **Authentication**: ${authNote}
 
 ## 1. الإقلاع السريع + الشعارات وإعدادات المشغل (\`/bootstrap\` و \`/config\`)
-- \`GET ${baseUrl}/bootstrap\` — يجلب \`revision\` + إعدادات المنصة والهوية البصرية (\`config.assets\`: شعار المنصة \`logoUrl\`, أيقونات \`512/192\`, خلفية 4K، وإعدادات المشغل \`config.player\`) + جميع أقسام الصفحة الرئيسية في طلب واحد.
-- \`GET ${baseUrl}/library\` — يجلب مكتبة أوسع (أحدث الحلقات + المسلسلات + الأفلام + الأعمال الكاملة + الأعمال المخصصة من لوحة التحكم).
+- \`GET ${origin}/api/v4/bootstrap\` — يجلب \`revision\` + إعدادات المنصة والهوية البصرية الكاملة (\`config.intro\` بكل التحكم، \`config.siteControls\` لكل مفاصل المنصة، \`config.assets\`، و\`config.player\`) + جميع أقسام الصفحة الرئيسية في طلب واحد.
+- \`GET ${origin}/api/v4/library\` — يجلب مكتبة أوسع (أحدث الحلقات + المسلسلات + الأفلام + الأعمال الكاملة + الأعمال المخصصة من لوحة التحكم).
 
 ## 2. التحديث التلقائي الفوري لأي محتوى أو شعار يُضاف للمنصة
-- **بث فوري (Server-Sent Events)**: اتصل بـ \`GET ${baseUrl}/updates\` لتستقبل حدث \`update\` لحظياً فور إضافة أي مسلسل أو حلقة أو فيلم أو تعديل الشعارات من لوحة التحكم.
-- **مزامنة ذكية (ETag + Revision)**: \`GET ${baseUrl}/sync\` أو \`GET ${baseUrl}/health\` للتحقق من رقم \`revision\`.
+- **بث فوري (Server-Sent Events)**: اتصل بـ \`GET ${origin}/api/v4/updates\` لتستقبل حدث \`update\` لحظياً فور إضافة أي مسلسل أو حلقة أو فيلم أو تعديل الشعارات أو الانترو من لوحة التحكم.
+- **مزامنة ذكية (ETag + Revision)**: \`GET ${origin}/api/v4/sync\` أو \`GET ${origin}/api/v4/health\` للتحقق من رقم \`revision\`.
 
 ## 3. المشغل، الشعار المائي، وجميع سيرفرات البث الخالية من الإعلانات
-- **للمشغلات الأصلية (ExoPlayer / AVPlayer / media_kit)**: استخدم \`GET ${baseUrl}/watch/{id}?includeStreams=1\` أو \`GET ${baseUrl}/stream/{id}\`؛ وستحصل على \`bestDirectStream\` وجميع السيرفرات مع \`headers\` و \`playerBrand.watermarkLogoUrl\`.
+- **للمشغلات الأصلية (Media3 / ExoPlayer / AVPlayer / media_kit)**: استخدم \`GET ${origin}/api/v4/watch/{id}?includeStreams=1\` أو \`GET ${origin}/api/v4/stream/{id}\`؛ وستحصل على \`bestDirectStream\` وجميع السيرفرات مع \`headers\` و \`playerBrand.watermarkLogoUrl\`.
 - **لتضمين مشغل ايلين الجاهز بشعاره وسيرفراته مباشرة داخل WebView**: افتح \`${origin}/?embed=1&id={id}\` (موجود داخل حقل \`embedPlayerUrl\` في كل حلقة وفيلم).
 
-## 4. سيرفر المزامنة الصامت المدمج للأندرويد ومفتاح X-API-Key الدائم (\`/api/android/*\`)
-- **مفتاح واحد دائم غير قابل للتغيير**: انسخ \`X-API-Key\` مرة واحدة من تبويب **سيرفر الأندرويد الصامت** داخل \`/eileen\` واستخدمه في كافة طلبات \`/api/v3/*\` و \`/api/v2/*\` و \`/api/android/*\`.
+## 4. سيرفر المزامنة الصامت المدمج للأندرويد و Android TV ومفتاح X-API-Key الدائم (\`/api/android/*\`)
+- **مفتاح واحد دائم غير قابل للتغيير**: انسخ \`X-API-Key\` مرة واحدة من تبويب **سيرفر الأندرويد الصامت** داخل \`/eileen\` واستخدمه في كافة طلبات \`/api/v4/*\` و \`/api/v3/*\` و \`/api/v2/*\` و \`/api/android/*\`.
 - \`GET ${origin}/api/android/silent-sync?since={revision}\` — يرجع \`changed: false\` عند عدم وجود تحديثات، أو يرسل الكتالوج الكامل (مع \`customSections\` الخالية من التكرار والشعارات) فور تغير المحتوى.
 - \`GET ${origin}/api/android/live\` — بث SSE لحظي لإيقاظ التطبيق وتحديث المحتوى بصمت (أضف \`?includeData=1\` لاستلام البيانات مباشرة داخل الحدث).
 - \`GET ${origin}/api/android/stream-bundle/{id}\` — يجلب تفاصيل الحلقة + كافة سيرفرات البث وترويسات التشغيل في طلب واحد.

@@ -50,12 +50,22 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   introEnabled: true,
   introDurationMs: 4200,
   introSubtitle: 'عالم الدراما التركية',
+  introRibbonText: 'عمل أصلي · جودة 4K HDR',
+  introShowRibbon: true,
+  introShowLogo: true,
+  introLogoScale: 1,
+  introBgOverlayOpacity: 0.72,
+  introVideoOpacity: 0.72,
+  introBackdropUrl: '',
   introEffect: 'crimson-burst',
   introTextEffect: 'word-cascade',
   introTitleEffect: 'gold-shimmer',
   introGlowColor: '#FF1E2D',
   introTextSize: 'md',
   introShowFilmstrip: true,
+  introShowDivider: true,
+  introShowSkipButton: false,
+  introOncePerSession: false,
   introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
@@ -83,10 +93,42 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     fontWeight: 'bold',
     borderStyle: 'crimson',
   },
+  siteControls: {
+    showHero: true,
+    showContinueWatching: true,
+    showLatestEpisodes: true,
+    showAllSeries: true,
+    showMovies: true,
+    showCompletedSeries: true,
+    showCustomSections: true,
+    showFavoritesNav: true,
+    showDownloadNav: true,
+    showSearchButton: true,
+    showAccountButton: true,
+    showTvClock: true,
+    announcementEnabled: false,
+    announcementText: '',
+    announcementBg: 'crimson',
+    heroShowBadge: true,
+    heroShowDescription: true,
+    accentColor: '#FF1E2D',
+    goldColor: '#F5D393',
+    footerText: 'جميع الحقوق محفوظة لمنصة ايلين',
+    sectionTitles: {
+      continueWatching: 'تابع المشاهدة',
+      latestEpisodes: 'أحدث الحلقات',
+      allSeries: 'المسلسلات التركية',
+      movies: 'الأفلام المترجمة',
+      completedSeries: 'مسلسلات كاملة',
+    },
+    maintenanceMode: false,
+    maintenanceMessage: 'المنصة تخضع لتحديث وتحسين شامل، سنعود خلال دقائق.',
+    tvDefaultFocusGlow: true,
+  },
   syncIntervalMinutes: 1,
   disabledServers: [],
   serverOrder: DEFAULT_SERVER_ORDER,
-  externalAppBanner: 'متصل بمنصة ايلين عبر السيرفر الصامت v2',
+  externalAppBanner: 'متصل بمنصة ايلين عبر API v4.0.0 الموحد',
   appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
   configUpdatedAt: 0,
 };
@@ -211,10 +253,10 @@ const DEFAULT_AUTOMATION_JOBS: Record<AutomationJobId, AutomationJobStatus> = {
     runCount: 0,
     lastSummary: 'قناة البث اللحظي نشطة بمفتاح X-API-Key الدائم',
   },
-  api_v3_gateway: {
-    id: 'api_v3_gateway',
-    name: 'بوابة API v3.0 · OpenAPI 3.1.1',
-    description: 'تحدث ملفات SDK والـ ETag ومواصفات OpenAPI تلقائياً عند أي تعديل في القاعدة.',
+  api_v4_gateway: {
+    id: 'api_v4_gateway',
+    name: 'بوابة API v4.0 · OpenAPI 3.1.2',
+    description: 'تحدث ملفات SDK والـ ETag ومواصفات OpenAPI v4.0 تلقائياً عند أي تعديل في القاعدة أو الإعدادات.',
     enabled: true,
     intervalSeconds: 60,
     running: false,
@@ -223,7 +265,21 @@ const DEFAULT_AUTOMATION_JOBS: Record<AutomationJobId, AutomationJobStatus> = {
     nextRunAt: null,
     durationMs: 0,
     runCount: 0,
-    lastSummary: 'يعمل بإصدار v3.0.0 مع توافق v2 و v1',
+    lastSummary: 'يعمل بإصدار v4.0.0 مع توافق v3 و v2 و v1',
+  },
+  api_v3_gateway: {
+    id: 'api_v3_gateway',
+    name: 'بوابة API v3.0 · OpenAPI 3.1.1',
+    description: 'مسار توافق خلفي لتطبيقات API v3 القديمة مع تحديث الـ ETag تلقائياً.',
+    enabled: true,
+    intervalSeconds: 60,
+    running: false,
+    lastStatus: 'ok',
+    lastRunAt: Date.now(),
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'يعمل بإصدار v4.0.0 (مسار توافق v3)',
   },
   firestore_sync: {
     id: 'firestore_sync',
@@ -238,6 +294,20 @@ const DEFAULT_AUTOMATION_JOBS: Record<AutomationJobId, AutomationJobStatus> = {
     durationMs: 0,
     runCount: 0,
     lastSummary: 'جاهز للمزامنة الحية مع Firebase Firestore',
+  },
+  actor_index: {
+    id: 'actor_index',
+    name: 'سيكربت فهرسة أعمال الممثلين',
+    description: 'يفحص أسماء طاقم التمثيل ويربط كل ممثل بجميع مسلسلاته وأفلامه المتاحة تلقائياً.',
+    enabled: true,
+    intervalSeconds: 600,
+    running: false,
+    lastStatus: 'idle',
+    lastRunAt: null,
+    nextRunAt: null,
+    durationMs: 0,
+    runCount: 0,
+    lastSummary: 'جاهز لاكتشاف وفهرسة أعمال الممثلين',
   },
 };
 
@@ -425,9 +495,51 @@ function readSnapshotFromDisk(): StoredSnapshot {
           typeof parsed.settings?.introShowFilmstrip === 'boolean'
             ? parsed.settings.introShowFilmstrip
             : true,
+        introRibbonText:
+          typeof parsed.settings?.introRibbonText === 'string'
+            ? parsed.settings.introRibbonText
+            : DEFAULT_SITE_SETTINGS.introRibbonText,
+        introShowRibbon:
+          typeof parsed.settings?.introShowRibbon === 'boolean'
+            ? parsed.settings.introShowRibbon
+            : true,
+        introShowLogo:
+          typeof parsed.settings?.introShowLogo === 'boolean'
+            ? parsed.settings.introShowLogo
+            : true,
+        introLogoScale:
+          typeof parsed.settings?.introLogoScale === 'number'
+            ? Math.max(0.65, Math.min(1.45, parsed.settings.introLogoScale))
+            : 1,
+        introBgOverlayOpacity:
+          typeof parsed.settings?.introBgOverlayOpacity === 'number'
+            ? Math.max(0.2, Math.min(0.95, parsed.settings.introBgOverlayOpacity))
+            : 0.72,
+        introVideoOpacity:
+          typeof parsed.settings?.introVideoOpacity === 'number'
+            ? Math.max(0.15, Math.min(1, parsed.settings.introVideoOpacity))
+            : 0.72,
+        introBackdropUrl:
+          typeof parsed.settings?.introBackdropUrl === 'string'
+            ? parsed.settings.introBackdropUrl
+            : '',
+        introShowDivider:
+          typeof parsed.settings?.introShowDivider === 'boolean'
+            ? parsed.settings.introShowDivider
+            : true,
+        introShowSkipButton: Boolean(parsed.settings?.introShowSkipButton),
+        introOncePerSession: Boolean(parsed.settings?.introOncePerSession),
         logoText: {
           ...DEFAULT_SITE_SETTINGS.logoText!,
           ...(parsed.settings?.logoText || {}),
+        },
+        siteControls: {
+          ...DEFAULT_SITE_SETTINGS.siteControls!,
+          ...(parsed.settings?.siteControls || {}),
+          sectionTitles: {
+            ...DEFAULT_SITE_SETTINGS.siteControls!.sectionTitles!,
+            ...(parsed.settings?.siteControls?.sectionTitles || {}),
+          },
         },
         configUpdatedAt:
           typeof parsed.settings?.configUpdatedAt === 'number'
@@ -716,7 +828,7 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   const current = cachedSnapshot.settings;
   const introDurationMs =
     typeof partial.introDurationMs === 'number'
-      ? Math.max(1600, Math.min(8000, Math.round(partial.introDurationMs)))
+      ? Math.max(1600, Math.min(12000, Math.round(partial.introDurationMs)))
       : current.introDurationMs;
   const heroRotateMs =
     typeof partial.heroRotateMs === 'number'
@@ -893,11 +1005,164 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
       typeof partial.introShowFilmstrip === 'boolean'
         ? partial.introShowFilmstrip
         : current.introShowFilmstrip ?? true,
+    introRibbonText:
+      typeof partial.introRibbonText === 'string'
+        ? clampString(partial.introRibbonText, 80, '')
+        : current.introRibbonText ?? 'عمل أصلي · جودة 4K HDR',
+    introShowRibbon:
+      typeof partial.introShowRibbon === 'boolean'
+        ? partial.introShowRibbon
+        : current.introShowRibbon ?? true,
+    introShowLogo:
+      typeof partial.introShowLogo === 'boolean'
+        ? partial.introShowLogo
+        : current.introShowLogo ?? true,
+    introLogoScale:
+      typeof partial.introLogoScale === 'number' && Number.isFinite(partial.introLogoScale)
+        ? Math.max(0.65, Math.min(1.45, Number(partial.introLogoScale.toFixed(2))))
+        : current.introLogoScale ?? 1,
+    introBgOverlayOpacity:
+      typeof partial.introBgOverlayOpacity === 'number' &&
+      Number.isFinite(partial.introBgOverlayOpacity)
+        ? Math.max(0.2, Math.min(0.95, Number(partial.introBgOverlayOpacity.toFixed(2))))
+        : current.introBgOverlayOpacity ?? 0.72,
+    introVideoOpacity:
+      typeof partial.introVideoOpacity === 'number' && Number.isFinite(partial.introVideoOpacity)
+        ? Math.max(0.15, Math.min(1, Number(partial.introVideoOpacity.toFixed(2))))
+        : current.introVideoOpacity ?? 0.72,
+    introBackdropUrl: (() => {
+      if (typeof partial.introBackdropUrl !== 'string') return current.introBackdropUrl ?? '';
+      const raw = partial.introBackdropUrl.trim();
+      if (!raw) return '';
+      if (raw.startsWith('/') || isSafeHttpUrl(raw)) return raw.slice(0, 600);
+      return current.introBackdropUrl ?? '';
+    })(),
+    introShowDivider:
+      typeof partial.introShowDivider === 'boolean'
+        ? partial.introShowDivider
+        : current.introShowDivider ?? true,
+    introShowSkipButton:
+      typeof partial.introShowSkipButton === 'boolean'
+        ? partial.introShowSkipButton
+        : current.introShowSkipButton ?? false,
+    introOncePerSession:
+      typeof partial.introOncePerSession === 'boolean'
+        ? partial.introOncePerSession
+        : current.introOncePerSession ?? false,
     introVideoUrl: (() => {
       const raw = typeof partial.introVideoUrl === 'string' ? partial.introVideoUrl.trim() : '';
       if (!raw) return current.introVideoUrl || DEFAULT_INTRO_VIDEO_URL;
       if (raw.startsWith('/') || isSafeHttpUrl(raw)) return raw.slice(0, 600);
       return current.introVideoUrl || DEFAULT_INTRO_VIDEO_URL;
+    })(),
+    siteControls: (() => {
+      const base = current.siteControls || DEFAULT_SITE_SETTINGS.siteControls!;
+      const inc = partial.siteControls;
+      if (!inc || typeof inc !== 'object') return base;
+      const safeHex = (val: unknown, fb: string) =>
+        typeof val === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(val.trim()) ? val.trim() : fb;
+      return {
+        showHero: typeof inc.showHero === 'boolean' ? inc.showHero : base.showHero ?? true,
+        showContinueWatching:
+          typeof inc.showContinueWatching === 'boolean'
+            ? inc.showContinueWatching
+            : base.showContinueWatching ?? true,
+        showLatestEpisodes:
+          typeof inc.showLatestEpisodes === 'boolean'
+            ? inc.showLatestEpisodes
+            : base.showLatestEpisodes ?? true,
+        showAllSeries:
+          typeof inc.showAllSeries === 'boolean' ? inc.showAllSeries : base.showAllSeries ?? true,
+        showMovies: typeof inc.showMovies === 'boolean' ? inc.showMovies : base.showMovies ?? true,
+        showCompletedSeries:
+          typeof inc.showCompletedSeries === 'boolean'
+            ? inc.showCompletedSeries
+            : base.showCompletedSeries ?? true,
+        showCustomSections:
+          typeof inc.showCustomSections === 'boolean'
+            ? inc.showCustomSections
+            : base.showCustomSections ?? true,
+        showFavoritesNav:
+          typeof inc.showFavoritesNav === 'boolean'
+            ? inc.showFavoritesNav
+            : base.showFavoritesNav ?? true,
+        showDownloadNav:
+          typeof inc.showDownloadNav === 'boolean'
+            ? inc.showDownloadNav
+            : base.showDownloadNav ?? true,
+        showSearchButton:
+          typeof inc.showSearchButton === 'boolean'
+            ? inc.showSearchButton
+            : base.showSearchButton ?? true,
+        showAccountButton:
+          typeof inc.showAccountButton === 'boolean'
+            ? inc.showAccountButton
+            : base.showAccountButton ?? true,
+        showTvClock:
+          typeof inc.showTvClock === 'boolean' ? inc.showTvClock : base.showTvClock ?? true,
+        announcementEnabled:
+          typeof inc.announcementEnabled === 'boolean'
+            ? inc.announcementEnabled
+            : base.announcementEnabled ?? false,
+        announcementText: clampString(inc.announcementText, 240, base.announcementText || ''),
+        announcementBg:
+          inc.announcementBg === 'gold' || inc.announcementBg === 'obsidian'
+            ? inc.announcementBg
+            : 'crimson',
+        heroShowBadge:
+          typeof inc.heroShowBadge === 'boolean' ? inc.heroShowBadge : base.heroShowBadge ?? true,
+        heroShowDescription:
+          typeof inc.heroShowDescription === 'boolean'
+            ? inc.heroShowDescription
+            : base.heroShowDescription ?? true,
+        accentColor: safeHex(inc.accentColor, base.accentColor || '#FF1E2D'),
+        goldColor: safeHex(inc.goldColor, base.goldColor || '#F5D393'),
+        footerText: clampString(
+          inc.footerText,
+          180,
+          base.footerText || 'جميع الحقوق محفوظة لمنصة ايلين',
+        ),
+        sectionTitles: {
+          continueWatching: clampString(
+            inc.sectionTitles?.continueWatching,
+            60,
+            base.sectionTitles?.continueWatching || 'تابع المشاهدة',
+          ),
+          latestEpisodes: clampString(
+            inc.sectionTitles?.latestEpisodes,
+            60,
+            base.sectionTitles?.latestEpisodes || 'أحدث الحلقات',
+          ),
+          allSeries: clampString(
+            inc.sectionTitles?.allSeries,
+            60,
+            base.sectionTitles?.allSeries || 'المسلسلات التركية',
+          ),
+          movies: clampString(
+            inc.sectionTitles?.movies,
+            60,
+            base.sectionTitles?.movies || 'الأفلام المترجمة',
+          ),
+          completedSeries: clampString(
+            inc.sectionTitles?.completedSeries,
+            60,
+            base.sectionTitles?.completedSeries || 'مسلسلات كاملة',
+          ),
+        },
+        maintenanceMode:
+          typeof inc.maintenanceMode === 'boolean'
+            ? inc.maintenanceMode
+            : base.maintenanceMode ?? false,
+        maintenanceMessage: clampString(
+          inc.maintenanceMessage,
+          240,
+          base.maintenanceMessage || 'المنصة تخضع لتحديث وتحسين شامل، سنعود خلال دقائق.',
+        ),
+        tvDefaultFocusGlow:
+          typeof inc.tvDefaultFocusGlow === 'boolean'
+            ? inc.tvDefaultFocusGlow
+            : base.tvDefaultFocusGlow ?? true,
+      };
     })(),
     heroRotateMs,
     autoPlayNextEpisode:

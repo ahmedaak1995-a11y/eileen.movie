@@ -154,12 +154,15 @@ service cloud.firestore {
       return data.keys().hasAll(['siteName', 'updatedAt'])
         && data.keys().hasOnly([
           'siteName', 'tagline', 'logoUrl', 'introEnabled', 'introDurationMs',
-          'introSubtitle', 'introEffect', 'introTextEffect', 'introTitleEffect',
-          'introGlowColor', 'introTextSize', 'introShowFilmstrip', 'introVideoUrl',
+          'introSubtitle', 'introRibbonText', 'introShowRibbon', 'introShowLogo',
+          'introLogoScale', 'introBgOverlayOpacity', 'introVideoOpacity',
+          'introBackdropUrl', 'introEffect', 'introTextEffect', 'introTitleEffect',
+          'introGlowColor', 'introTextSize', 'introShowFilmstrip', 'introShowDivider',
+          'introShowSkipButton', 'introOncePerSession', 'introVideoUrl',
           'heroRotateMs', 'autoPlayNextEpisode',
           'showPlayerWatermark', 'watermarkPosition', 'playerLogoEffect',
           'playerLogoSpeed', 'playerLogoSize', 'playerLogoOpacity',
-          'playerLogoFrame', 'logoText', 'syncIntervalMinutes',
+          'playerLogoFrame', 'logoText', 'siteControls', 'syncIntervalMinutes',
           'disabledServers', 'serverOrder', 'externalAppBanner',
           'appDownloadUrl', 'configUpdatedAt', 'updatedAt'
         ])
@@ -169,14 +172,24 @@ service cloud.firestore {
         && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 160))
         && (!('logoUrl' in data) || isOptionalAssetOrHttpUrl(data.logoUrl, 500))
         && (!('introEnabled' in data) || data.introEnabled is bool)
-        && (!('introDurationMs' in data) || (data.introDurationMs is number && data.introDurationMs >= 1600 && data.introDurationMs <= 8000))
+        && (!('introDurationMs' in data) || (data.introDurationMs is number && data.introDurationMs >= 1600 && data.introDurationMs <= 12000))
         && (!('introSubtitle' in data) || (data.introSubtitle is string && data.introSubtitle.size() <= 140))
+        && (!('introRibbonText' in data) || (data.introRibbonText is string && data.introRibbonText.size() <= 80))
+        && (!('introShowRibbon' in data) || data.introShowRibbon is bool)
+        && (!('introShowLogo' in data) || data.introShowLogo is bool)
+        && (!('introLogoScale' in data) || (data.introLogoScale is number && data.introLogoScale >= 0.65 && data.introLogoScale <= 1.45))
+        && (!('introBgOverlayOpacity' in data) || (data.introBgOverlayOpacity is number && data.introBgOverlayOpacity >= 0.2 && data.introBgOverlayOpacity <= 0.95))
+        && (!('introVideoOpacity' in data) || (data.introVideoOpacity is number && data.introVideoOpacity >= 0.15 && data.introVideoOpacity <= 1))
+        && (!('introBackdropUrl' in data) || isOptionalAssetOrHttpUrl(data.introBackdropUrl, 600))
         && (!('introEffect' in data) || (data.introEffect is string && data.introEffect.size() <= 64))
         && (!('introTextEffect' in data) || (data.introTextEffect is string && data.introTextEffect.size() <= 64))
         && (!('introTitleEffect' in data) || (data.introTitleEffect is string && data.introTitleEffect.size() <= 64))
         && (!('introGlowColor' in data) || (data.introGlowColor is string && data.introGlowColor.size() <= 20))
         && (!('introTextSize' in data) || data.introTextSize in ['sm', 'md', 'lg'])
         && (!('introShowFilmstrip' in data) || data.introShowFilmstrip is bool)
+        && (!('introShowDivider' in data) || data.introShowDivider is bool)
+        && (!('introShowSkipButton' in data) || data.introShowSkipButton is bool)
+        && (!('introOncePerSession' in data) || data.introOncePerSession is bool)
         && (!('introVideoUrl' in data) || isOptionalAssetOrHttpUrl(data.introVideoUrl, 600))
         && (!('heroRotateMs' in data) || (data.heroRotateMs is number && data.heroRotateMs >= 3000 && data.heroRotateMs <= 20000))
         && (!('autoPlayNextEpisode' in data) || data.autoPlayNextEpisode is bool)
@@ -188,6 +201,7 @@ service cloud.firestore {
         && (!('playerLogoOpacity' in data) || (data.playerLogoOpacity is number && data.playerLogoOpacity >= 0.25 && data.playerLogoOpacity <= 1))
         && (!('playerLogoFrame' in data) || data.playerLogoFrame in ['none', 'rounded', 'circle', 'glass', 'crimson'])
         && (!('logoText' in data) || (data.logoText is map && data.logoText.size() <= 20))
+        && (!('siteControls' in data) || (data.siteControls is map && data.siteControls.size() <= 28))
         && (!('syncIntervalMinutes' in data) || (data.syncIntervalMinutes is number && data.syncIntervalMinutes >= 1 && data.syncIntervalMinutes <= 60))
         && (!('disabledServers' in data) || (data.disabledServers is list && data.disabledServers.size() <= 30 && (data.disabledServers.size() == 0 || data.disabledServers[0] is string)))
         && (!('serverOrder' in data) || (data.serverOrder is list && data.serverOrder.size() <= 30 && (data.serverOrder.size() == 0 || data.serverOrder[0] is string)))
@@ -277,7 +291,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'jobId', 'status', 'summary', 'durationMs', 'createdBy', 'createdAt'])
         && isValidId(data.id)
         && data.id == logId
-        && data.jobId in ['upstream_sync', 'external_sources', 'android_bridge', 'api_v3_gateway', 'firestore_sync']
+        && data.jobId in ['upstream_sync', 'external_sources', 'android_bridge', 'api_v4_gateway', 'api_v3_gateway', 'firestore_sync', 'actor_index']
         && data.status in ['ok', 'warn', 'error']
         && data.summary is string
         && data.summary.size() >= 1

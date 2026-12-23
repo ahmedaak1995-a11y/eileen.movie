@@ -46,12 +46,18 @@ export interface ResolvedStream {
   isAdFree?: boolean;
 }
 
+export interface CastMember {
+  name: string;
+  url?: string;
+}
+
 export interface SeriesDetail {
   title: string;
   url: string;
   cover: string;
   story: string;
   cast: string[];
+  castLinks?: CastMember[];
   episodes: MediaItem[];
   seasons?: SeriesSeason[];
 }
@@ -63,13 +69,28 @@ export interface WatchDetail {
   poster: string;
   story: string;
   cast: string[];
+  castLinks?: CastMember[];
   seriesTitle?: string;
   seriesUrl?: string;
   episodeNumber?: string;
   servers: WatchServer[];
   episodes: MediaItem[];
+  seasons?: SeriesSeason[];
   nextEpisode?: MediaItem | null;
   prevEpisode?: MediaItem | null;
+}
+
+export interface ActorFilmographyResponse {
+  ok: boolean;
+  name: string;
+  normalizedName: string;
+  actorUrl?: string;
+  total: number;
+  seriesCount: number;
+  moviesCount: number;
+  works: MediaItem[];
+  indexedActorsCount: number;
+  updatedAt: number;
 }
 
 export interface CustomSectionCatalog {
@@ -178,6 +199,41 @@ export interface LogoTextConfig {
   borderStyle?: 'none' | 'subtle' | 'crimson' | 'gold';
 }
 
+export interface SiteSectionTitles {
+  continueWatching?: string;
+  latestEpisodes?: string;
+  allSeries?: string;
+  movies?: string;
+  completedSeries?: string;
+}
+
+export interface SiteControlsConfig {
+  showHero?: boolean;
+  showContinueWatching?: boolean;
+  showLatestEpisodes?: boolean;
+  showAllSeries?: boolean;
+  showMovies?: boolean;
+  showCompletedSeries?: boolean;
+  showCustomSections?: boolean;
+  showFavoritesNav?: boolean;
+  showDownloadNav?: boolean;
+  showSearchButton?: boolean;
+  showAccountButton?: boolean;
+  showTvClock?: boolean;
+  announcementEnabled?: boolean;
+  announcementText?: string;
+  announcementBg?: 'crimson' | 'gold' | 'obsidian';
+  heroShowBadge?: boolean;
+  heroShowDescription?: boolean;
+  accentColor?: string;
+  goldColor?: string;
+  footerText?: string;
+  sectionTitles?: SiteSectionTitles;
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  tvDefaultFocusGlow?: boolean;
+}
+
 export interface SiteSettings {
   siteName: string;
   tagline: string;
@@ -185,12 +241,22 @@ export interface SiteSettings {
   introEnabled: boolean;
   introDurationMs: number;
   introSubtitle: string;
+  introRibbonText?: string;
+  introShowRibbon?: boolean;
+  introShowLogo?: boolean;
+  introLogoScale?: number;
+  introBgOverlayOpacity?: number;
+  introVideoOpacity?: number;
+  introBackdropUrl?: string;
   introEffect?: IntroEffect;
   introTextEffect?: IntroTextEffect;
   introTitleEffect?: IntroTextEffect;
   introGlowColor?: string;
   introTextSize?: 'sm' | 'md' | 'lg';
   introShowFilmstrip?: boolean;
+  introShowDivider?: boolean;
+  introShowSkipButton?: boolean;
+  introOncePerSession?: boolean;
   introVideoUrl?: string;
   heroRotateMs: number;
   autoPlayNextEpisode: boolean;
@@ -202,6 +268,7 @@ export interface SiteSettings {
   playerLogoOpacity?: number;
   playerLogoFrame?: PlayerLogoFrame;
   logoText?: LogoTextConfig;
+  siteControls?: SiteControlsConfig;
   syncIntervalMinutes: number;
   disabledServers: string[];
   serverOrder: string[];
@@ -290,8 +357,10 @@ export type AutomationJobId =
   | 'upstream_sync'
   | 'external_sources'
   | 'android_bridge'
+  | 'api_v4_gateway'
   | 'api_v3_gateway'
-  | 'firestore_sync';
+  | 'firestore_sync'
+  | 'actor_index';
 
 export interface AutomationJobStatus {
   id: AutomationJobId;

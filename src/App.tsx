@@ -44,6 +44,7 @@ import {
   writeCachedSiteConfig,
 } from './lib/catalogCache.ts';
 import type {
+  ActorFilmographyResponse,
   HomeCatalog,
   MediaItem,
   SeriesDetail,
@@ -81,6 +82,7 @@ type ViewState =
   | {kind: 'favorites'}
   | {kind: 'download'}
   | {kind: 'catalog'; category: 'latest' | 'series' | 'movies' | 'archive'; title: string; page: number}
+  | {kind: 'actor'; name: string; actorUrl?: string}
   | {kind: 'series'; url: string; fallbackItem?: MediaItem}
   | {kind: 'watch'; url: string; fallbackItem?: MediaItem};
 
@@ -95,12 +97,22 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
   introEnabled: true,
   introDurationMs: 4200,
   introSubtitle: 'عالم الدراما التركية',
+  introRibbonText: 'عمل أصلي · جودة 4K HDR',
+  introShowRibbon: true,
+  introShowLogo: true,
+  introLogoScale: 1,
+  introBgOverlayOpacity: 0.72,
+  introVideoOpacity: 0.72,
+  introBackdropUrl: '',
   introEffect: 'crimson-burst',
   introTextEffect: 'word-cascade',
   introTitleEffect: 'gold-shimmer',
   introGlowColor: '#FF1E2D',
   introTextSize: 'md',
   introShowFilmstrip: true,
+  introShowDivider: true,
+  introShowSkipButton: false,
+  introOncePerSession: false,
   introVideoUrl: DEFAULT_INTRO_VIDEO_URL,
   heroRotateMs: 7000,
   autoPlayNextEpisode: true,
@@ -128,10 +140,42 @@ const DEFAULT_SITE_SETTINGS: SiteSettings = {
     fontWeight: 'bold',
     borderStyle: 'crimson',
   },
+  siteControls: {
+    showHero: true,
+    showContinueWatching: true,
+    showLatestEpisodes: true,
+    showAllSeries: true,
+    showMovies: true,
+    showCompletedSeries: true,
+    showCustomSections: true,
+    showFavoritesNav: true,
+    showDownloadNav: true,
+    showSearchButton: true,
+    showAccountButton: true,
+    showTvClock: true,
+    announcementEnabled: false,
+    announcementText: '',
+    announcementBg: 'crimson',
+    heroShowBadge: true,
+    heroShowDescription: true,
+    accentColor: '#FF1E2D',
+    goldColor: '#F5D393',
+    footerText: 'جميع الحقوق محفوظة لمنصة ايلين',
+    sectionTitles: {
+      continueWatching: 'تابع المشاهدة',
+      latestEpisodes: 'أحدث الحلقات',
+      allSeries: 'المسلسلات التركية',
+      movies: 'الأفلام المترجمة',
+      completedSeries: 'مسلسلات كاملة',
+    },
+    maintenanceMode: false,
+    maintenanceMessage: 'المنصة تخضع لتحديث وتحسين شامل، سنعود خلال دقائق.',
+    tvDefaultFocusGlow: true,
+  },
   syncIntervalMinutes: 1,
   disabledServers: [],
   serverOrder: [],
-  externalAppBanner: 'متصل بمنصة ايلين عبر API v2 الموحد',
+  externalAppBanner: 'متصل بمنصة ايلين عبر API v4.0.0 الموحد',
   appDownloadUrl: DEFAULT_APP_DOWNLOAD_URL,
   configUpdatedAt: 0,
 };
@@ -207,11 +251,16 @@ export default function App() {
 
   const [seriesDetail, setSeriesDetail] = useState<SeriesDetail | null>(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
-  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number | 'all'>(1);
+  const [selectedSeasonNum, setSelectedSeasonNum] = useState<number>(1);
 
   const [watchDetail, setWatchDetail] = useState<WatchDetail | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
+  const [watchSelectedSeasonNum, setWatchSelectedSeasonNum] = useState<number>(1);
+
+  const [actorDetail, setActorDetail] = useState<ActorFilmographyResponse | null>(null);
+  const [actorLoading, setActorLoading] = useState(false);
+  const [actorError, setActorError] = useState<string | null>(null);
 
   // Hero carousel, scroll parallax & live TV status clock
   const [heroIdx, setHeroIdx] = useState(0);
@@ -602,6 +651,16 @@ export default function App() {
     [navigateTo],
   );
 
+  const handleOpenActor = useCallback(
+    (name: string, actorUrl?: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      setSearchOpen(false);
+      navigateTo({kind: 'actor', name: trimmed, actorUrl});
+    },
+    [navigateTo],
+  );
+
   // Load Catalog page
   useEffect(() => {
     if (view.kind !== 'catalog') return;
@@ -684,6 +743,17 @@ export default function App() {
         const data: WatchDetail = await res.json();
         if (!cancelled) {
           setWatchDetail(data);
+          // Auto-select strictly the season containing the currently playing episode
+          if (data.seasons && data.seasons.length > 0) {
+            const currentSeason = data.seasons.find((s) =>
+              s.episodes.some((ep) => ep.url === data.url),
+            );
+            setWatchSelectedSeasonNum(
+              currentSeason ? currentSeason.number : data.seasons[0].number,
+            );
+          } else {
+            setWatchSelectedSeasonNum(1);
+          }
           // Immediately record entry in watch history
           setWatchHistory((prev) => {
             const existing = prev.find((h) => h.url === data.url);
@@ -728,6 +798,34 @@ export default function App() {
       }
     })();
 
+    return () => {
+      cancelled = true;
+    };
+  }, [view]);
+
+  // Load Actor filmography
+  useEffect(() => {
+    if (view.kind !== 'actor') return;
+    let cancelled = false;
+    setActorLoading(true);
+    setActorError(null);
+    setActorDetail(null);
+    (async () => {
+      try {
+        const params = new URLSearchParams({name: view.name});
+        if (view.actorUrl) params.set('url', view.actorUrl);
+        const res = await fetch(`/api/actor?${params.toString()}`);
+        if (!res.ok) throw new Error('failed');
+        const data: ActorFilmographyResponse = await res.json();
+        if (!cancelled) setActorDetail(data);
+      } catch {
+        if (!cancelled) {
+          setActorError('تعذر جلب أعمال هذا الممثل حالياً، يرجى المحاولة مرة أخرى.');
+        }
+      } finally {
+        if (!cancelled) setActorLoading(false);
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -1007,14 +1105,54 @@ export default function App() {
     );
   }
 
+  const sc = siteSettings.siteControls;
+  const shouldShowIntro = (() => {
+    if (introDone || !siteSettings.introEnabled) return false;
+    if (siteSettings.introOncePerSession && typeof window !== 'undefined') {
+      try {
+        if (window.sessionStorage.getItem('eilin_intro_seen') === '1') return false;
+      } catch {
+        // Ignore session storage issues
+      }
+    }
+    return true;
+  })();
+
+  if (sc?.maintenanceMode && !isAdminRoute && !isVerifiedAdminUser(cloudUser)) {
+    return (
+      <div className="min-h-dvh bg-[#050304] text-white flex flex-col items-center justify-center px-6 text-center gap-5">
+        <img
+          src={siteSettings.logoUrl || EILIN_LOGO_URL}
+          alt={siteSettings.siteName || 'ايلين'}
+          className="w-24 h-24 rounded-3xl object-cover ring-2 ring-red-500/50 shadow-[0_14px_40px_rgba(229,9,20,0.45)]"
+        />
+        <h1 className="text-hero-gold text-3xl sm:text-4xl font-black leading-[1.35]">
+          {siteSettings.siteName || 'ايلين'}
+        </h1>
+        <p className="text-sm sm:text-base text-zinc-300 max-w-md leading-relaxed">
+          {sc.maintenanceMessage || 'المنصة تخضع لتحديث وتحسين شامل، سنعود خلال دقائق.'}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-[#050304] text-[#F6F4F5] flex flex-col">
-      {/* Cinematic Obsidian & Crimson Intro Splash */}
-      {!introDone && siteSettings.introEnabled && (
+      {/* Cinematic Obsidian & Crimson Intro Splash (Skip text hidden by default) */}
+      {shouldShowIntro && (
         <CinematicIntro
           backdropPoster={currentHero?.widePoster || currentHero?.poster}
+          backdropUrl={siteSettings.introBackdropUrl}
           durationMs={siteSettings.introDurationMs}
           subtitle={siteSettings.introSubtitle}
+          ribbonText={siteSettings.introRibbonText ?? 'عمل أصلي · جودة 4K HDR'}
+          showRibbon={siteSettings.introShowRibbon ?? true}
+          showLogo={siteSettings.introShowLogo ?? true}
+          logoScale={siteSettings.introLogoScale ?? 1}
+          bgOverlayOpacity={siteSettings.introBgOverlayOpacity ?? 0.72}
+          videoOpacity={siteSettings.introVideoOpacity ?? 0.72}
+          showDivider={siteSettings.introShowDivider ?? true}
+          showSkipButton={siteSettings.introShowSkipButton ?? false}
           siteName={siteSettings.siteName}
           logoUrl={siteSettings.logoUrl || EILIN_LOGO_URL}
           effect={siteSettings.introEffect || 'crimson-burst'}
@@ -1024,8 +1162,30 @@ export default function App() {
           textSize={siteSettings.introTextSize || 'md'}
           showFilmstrip={siteSettings.introShowFilmstrip ?? true}
           videoUrl={siteSettings.introVideoUrl || DEFAULT_INTRO_VIDEO_URL}
-          onComplete={() => setIntroDone(true)}
+          onComplete={() => {
+            try {
+              window.sessionStorage.setItem('eilin_intro_seen', '1');
+            } catch {
+              // Ignore storage issues
+            }
+            setIntroDone(true);
+          }}
         />
+      )}
+
+      {/* Admin-Controlled Announcement Banner */}
+      {sc?.announcementEnabled && (sc.announcementText || '').trim() && (
+        <div
+          className={`relative z-50 px-4 py-2 text-center text-xs sm:text-sm font-bold leading-relaxed md:mr-[86px] xl:mr-[228px] ${
+            sc.announcementBg === 'gold'
+              ? 'bg-gradient-to-l from-[#B8893D] via-[#F5D393] to-[#B8893D] text-[#1A0D02]'
+              : sc.announcementBg === 'obsidian'
+                ? 'bg-[#12070A] border-b border-red-500/30 text-zinc-100'
+                : 'bg-gradient-to-l from-[#9E000A] via-[#E50914] to-[#9E000A] text-white'
+          }`}
+        >
+          {sc.announcementText}
+        </div>
       )}
 
       {/* Scroll-Linked Top Cinema Progress Beam */}
@@ -1285,24 +1445,28 @@ export default function App() {
               4K
             </span>
 
-            {/* TV / Desktop Live Clock & Wifi Icon (Matches TV Mockup) */}
-            <div className="hidden xl:flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-white/[0.1] text-zinc-200">
-              <Clock className="w-3.5 h-3.5 text-[#F5D393]" />
-              <span className="text-xs font-bold font-mono-nums">{tvClock}</span>
-              <span className="w-px h-3.5 bg-white/15" />
-              <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-            </div>
+            {/* TV / Desktop Live Clock & Wifi Icon (Admin-Controlled) */}
+            {(sc?.showTvClock ?? true) && (
+              <div className="hidden xl:flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-white/[0.1] text-zinc-200">
+                <Clock className="w-3.5 h-3.5 text-[#F5D393]" />
+                <span className="text-xs font-bold font-mono-nums">{tvClock}</span>
+                <span className="w-px h-3.5 bg-white/15" />
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+              </div>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="بحث"
-              className="tv-focusable xl:hidden w-10 h-10 rounded-full bg-[#160B0E] border border-red-500/30 flex items-center justify-center text-white cursor-pointer active:scale-95"
-            >
-              <Search className="w-4 h-4 text-[#FF2A38]" />
-            </button>
+            {(sc?.showSearchButton ?? true) && (
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="بحث"
+                className="tv-focusable xl:hidden w-10 h-10 rounded-full bg-[#160B0E] border border-red-500/30 flex items-center justify-center text-white cursor-pointer active:scale-95"
+              >
+                <Search className="w-4 h-4 text-[#FF2A38]" />
+              </button>
+            )}
 
-            {authReady && (
+            {authReady && (sc?.showAccountButton ?? true) && (
               <div className="relative">
                 {cloudUser ? (
                   <>
@@ -1837,7 +2001,7 @@ export default function App() {
             )}
 
             {/* Favorites Row if any */}
-            {favorites.length > 0 && (
+            {(sc?.showFavoritesNav ?? true) && favorites.length > 0 && (
               <CarouselRow
                 title="المفضلة"
                 subtitle="الأفلام والمسلسلات التي قمت بحفظها"
@@ -1848,7 +2012,8 @@ export default function App() {
               />
             )}
 
-            {/* Download App Section (Right after Favorites — matching site Obsidian & Crimson design) */}
+            {/* Download App Section (Right after Favorites — Admin-Controlled) */}
+            {(sc?.showDownloadNav ?? true) && (
             <RevealSection className="px-4 sm:px-6 lg:px-8 max-w-[1880px] mx-auto">
               <div className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-[#1C070B] via-[#110608] to-[#0B0406] border border-red-500/30 shadow-[0_20px_54px_-24px_rgba(229,9,20,0.55)] p-5 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-5">
                 <div
@@ -1912,8 +2077,9 @@ export default function App() {
                 </div>
               </div>
             </RevealSection>
+            )}
 
-            {/* Main Live Catalog Carousels */}
+            {/* Main Live Catalog Carousels (Visibility & Titles Admin-Controlled) */}
             {homeLoading ? (
               <div className="px-4 sm:px-6 lg:px-8 max-w-[1880px] mx-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
                 {Array.from({length: 12}).map((_, i) => (
@@ -1928,85 +2094,94 @@ export default function App() {
             ) : (
               homeData && (
                 <>
-                  <CarouselRow
-                    immediate
-                    title="أحدث الحلقات"
-                    icon={<Clapperboard className="w-5 h-5" />}
-                    items={homeData.latestEpisodes}
-                    onSelect={handleOpenMedia}
-                    watchedSet={watchedUrlSet}
-                    onViewAll={() =>
-                      navigateTo({
-                        kind: 'catalog',
-                        category: 'latest',
-                        title: 'أحدث الحلقات',
-                        page: 1,
-                      })
-                    }
-                  />
-
-                  <CarouselRow
-                    title="الأكثر شعبية حالياً"
-                    subtitle="أقوى الأعمال التركية متابعةً على ايلين"
-                    icon={<Award className="w-5 h-5 text-[#F5D393]" />}
-                    items={homeData.allSeries}
-                    ranked
-                    onSelect={handleOpenMedia}
-                    onViewAll={() =>
-                      navigateTo({
-                        kind: 'catalog',
-                        category: 'series',
-                        title: 'جميع المسلسلات',
-                        page: 1,
-                      })
-                    }
-                  />
-
-                  <CarouselRow
-                    title="أفلام الأسبوع الحصرية"
-                    subtitle="باقة مختارة من الأفلام التركية المترجمة بجودة عالية"
-                    icon={<Film className="w-5 h-5" />}
-                    items={homeData.movies}
-                    filmstripBand
-                    onSelect={handleOpenMedia}
-                    onViewAll={() =>
-                      navigateTo({
-                        kind: 'catalog',
-                        category: 'movies',
-                        title: 'الأفلام المترجمة',
-                        page: 1,
-                      })
-                    }
-                  />
-
-                  <CarouselRow
-                    title="مسلسلات كاملة"
-                    icon={<Layers className="w-5 h-5" />}
-                    items={homeData.completedSeries}
-                    landscape
-                    onSelect={handleOpenMedia}
-                    onViewAll={() =>
-                      navigateTo({
-                        kind: 'catalog',
-                        category: 'archive',
-                        title: 'مسلسلات كاملة',
-                        page: 1,
-                      })
-                    }
-                  />
-
-                  {(homeData.customSections || []).map((section) => (
+                  {(sc?.showLatestEpisodes ?? true) && (
                     <CarouselRow
-                      key={section.id}
-                      title={section.title}
-                      subtitle={
-                        section.subtitle ||
-                        (section.sourceName ? `مستورد من ${section.sourceName}` : undefined)
-                      }
-                      items={section.items}
+                      immediate
+                      title={sc?.sectionTitles?.latestEpisodes || 'أحدث الحلقات'}
+                      icon={<Clapperboard className="w-5 h-5" />}
+                      items={homeData.latestEpisodes}
                       onSelect={handleOpenMedia}
+                      watchedSet={watchedUrlSet}
+                      onViewAll={() =>
+                        navigateTo({
+                          kind: 'catalog',
+                          category: 'latest',
+                          title: sc?.sectionTitles?.latestEpisodes || 'أحدث الحلقات',
+                          page: 1,
+                        })
+                      }
                     />
-                  ))}
+                  )}
+
+                  {(sc?.showAllSeries ?? true) && (
+                    <CarouselRow
+                      title={sc?.sectionTitles?.allSeries || 'الأكثر شعبية حالياً'}
+                      subtitle="أقوى الأعمال التركية متابعةً على ايلين"
+                      icon={<Award className="w-5 h-5 text-[#F5D393]" />}
+                      items={homeData.allSeries}
+                      ranked
+                      onSelect={handleOpenMedia}
+                      onViewAll={() =>
+                        navigateTo({
+                          kind: 'catalog',
+                          category: 'series',
+                          title: sc?.sectionTitles?.allSeries || 'جميع المسلسلات',
+                          page: 1,
+                        })
+                      }
+                    />
+                  )}
+
+                  {(sc?.showMovies ?? true) && (
+                    <CarouselRow
+                      title={sc?.sectionTitles?.movies || 'أفلام الأسبوع الحصرية'}
+                      subtitle="باقة مختارة من الأفلام التركية المترجمة بجودة عالية"
+                      icon={<Film className="w-5 h-5" />}
+                      items={homeData.movies}
+                      filmstripBand
+                      onSelect={handleOpenMedia}
+                      onViewAll={() =>
+                        navigateTo({
+                          kind: 'catalog',
+                          category: 'movies',
+                          title: sc?.sectionTitles?.movies || 'الأفلام المترجمة',
+                          page: 1,
+                        })
+                      }
+                    />
+                  )}
+
+                  {(sc?.showCompletedSeries ?? true) && (
+                    <CarouselRow
+                      title={sc?.sectionTitles?.completedSeries || 'مسلسلات كاملة'}
+                      icon={<Layers className="w-5 h-5" />}
+                      items={homeData.completedSeries}
+                      landscape
+                      onSelect={handleOpenMedia}
+                      onViewAll={() =>
+                        navigateTo({
+                          kind: 'catalog',
+                          category: 'archive',
+                          title: sc?.sectionTitles?.completedSeries || 'مسلسلات كاملة',
+                          page: 1,
+                        })
+                      }
+                    />
+                  )}
+
+                  {(sc?.showCustomSections ?? true) &&
+                    (homeData.customSections || []).map((section) => (
+                      <CarouselRow
+                        key={section.id}
+                        title={section.title}
+                        subtitle={
+                          section.subtitle ||
+                          (section.sourceName ? `مستورد من ${section.sourceName}` : undefined)
+                        }
+                        items={section.items}
+                        onSelect={handleOpenMedia}
+                      />
+                    ))}
                 </>
               )
             )}
@@ -2069,6 +2244,108 @@ export default function App() {
                     isWatched={watchedUrlSet.has(item.url)}
                   />
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ACTOR FILMOGRAPHY VIEW */}
+        {view.kind === 'actor' && (
+          <div
+            key={`view-actor-${view.name}`}
+            className="animate-view-enter max-w-[1880px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-red-500/20 pb-5">
+              <div className="flex items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={goBack}
+                  aria-label="رجوع"
+                  className="tv-focusable min-w-[44px] min-h-[44px] rounded-xl bg-[#130709] border border-red-500/30 flex items-center justify-center text-white hover:border-red-400 cursor-pointer shrink-0"
+                >
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-[#FF1E2D]/30 via-[#1E080C] to-[#F5D393]/15 border border-red-500/35 flex items-center justify-center shadow-[0_6px_22px_rgba(229,9,20,0.28)] shrink-0">
+                  <UserIcon className="w-6 h-6 sm:w-7 sm:h-7 text-[#F5D393]" />
+                </div>
+                <div>
+                  <h1 className="text-hero-gold text-2xl sm:text-3xl font-extrabold leading-[1.35] py-0.5">
+                    {actorDetail?.name || view.name}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+                    جميع المسلسلات والأفلام المتوفرة لهذا الممثل
+                  </p>
+                </div>
+              </div>
+
+              {actorDetail && !actorLoading && (
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono-nums">
+                  <span className="px-3.5 py-1.5 rounded-full bg-[#14070A] border border-red-500/30 text-zinc-200 font-semibold">
+                    إجمالي الأعمال: {actorDetail.total}
+                  </span>
+                  {actorDetail.seriesCount > 0 && (
+                    <span className="px-3.5 py-1.5 rounded-full bg-[#14070A] border border-white/12 text-[#F5D393] font-semibold">
+                      مسلسلات: {actorDetail.seriesCount}
+                    </span>
+                  )}
+                  {actorDetail.moviesCount > 0 && (
+                    <span className="px-3.5 py-1.5 rounded-full bg-[#14070A] border border-white/12 text-red-200 font-semibold">
+                      أفلام: {actorDetail.moviesCount}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {actorLoading ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
+                {Array.from({length: 7}).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="aspect-[2/3] rounded-2xl bg-white/[0.06] border border-white/[0.06] animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : actorError ? (
+              <div className="py-16 text-center space-y-4 rounded-3xl bg-[#0D0507] border border-red-500/25 px-6">
+                <p className="text-base font-semibold text-white">{actorError}</p>
+                <button
+                  type="button"
+                  onClick={() => setView({...view})}
+                  className="tv-focusable btn-crimson-primary inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-white font-bold text-sm cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>إعادة المحاولة</span>
+                </button>
+              </div>
+            ) : actorDetail && actorDetail.works.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
+                {actorDetail.works.map((item, idx) => (
+                  <MediaCard
+                    key={item.url}
+                    item={item}
+                    onSelect={handleOpenMedia}
+                    index={idx}
+                    isWatched={watchedUrlSet.has(item.url)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="py-20 text-center space-y-4 rounded-3xl bg-[#0D0507] border border-red-500/18 px-6">
+                <UserIcon className="w-12 h-12 text-red-500/50 mx-auto" />
+                <p className="text-base font-semibold text-zinc-200">
+                  لم يتم العثور على أعمال إضافية مسجلة حالياً لـ {view.name}
+                </p>
+                <p className="text-xs sm:text-sm text-zinc-400">
+                  يعمل فهرس الممثلين باستمرار على اكتشاف جميع الأعمال تلقائياً.
+                </p>
+                <button
+                  type="button"
+                  onClick={goBack}
+                  className="tv-focusable btn-cinema-glass inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-white/10 border border-white/15 text-white font-semibold text-sm cursor-pointer"
+                >
+                  <span>العودة</span>
+                </button>
               </div>
             )}
           </div>
@@ -2369,10 +2646,27 @@ export default function App() {
                           </p>
                         )}
 
-                        {seriesDetail.cast.length > 0 && (
-                          <div className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                            <span className="text-zinc-200 font-semibold ml-2">بطولة:</span>
-                            <span>{seriesDetail.cast.join(' · ')}</span>
+                        {(seriesDetail.castLinks?.length || seriesDetail.cast.length) > 0 && (
+                          <div className="space-y-2">
+                            <span className="text-xs sm:text-sm text-zinc-200 font-semibold block">
+                              بطولة (اضغط على اسم الممثل لعرض جميع أعماله):
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {(seriesDetail.castLinks && seriesDetail.castLinks.length > 0
+                                ? seriesDetail.castLinks
+                                : seriesDetail.cast.map((name): {name: string; url?: string} => ({name}))
+                              ).map((member) => (
+                                <button
+                                  key={`${member.name}-${member.url || ''}`}
+                                  type="button"
+                                  onClick={() => handleOpenActor(member.name, member.url)}
+                                  className="tv-focusable inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#15080B] hover:bg-[#2A0B12] border border-red-500/25 hover:border-[#F5D393]/60 text-xs sm:text-sm font-medium text-zinc-100 hover:text-[#F5D393] transition-all cursor-pointer active:scale-95"
+                                >
+                                  <UserIcon className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                  <span>{member.name}</span>
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         )}
 
@@ -2471,12 +2765,8 @@ export default function App() {
                   : [{number: 1, label: 'الموسم 1', episodes: seriesDetail.episodes}];
               const hasMultipleSeasons = seasons.length > 1;
               const activeSeason =
-                selectedSeasonNum === 'all'
-                  ? null
-                  : seasons.find((s) => s.number === selectedSeasonNum) || seasons[0];
-              const displayedEpisodes = activeSeason
-                ? activeSeason.episodes
-                : seriesDetail.episodes;
+                seasons.find((s) => s.number === selectedSeasonNum) || seasons[0];
+              const displayedEpisodes = activeSeason.episodes;
               const watchedCount = displayedEpisodes.filter((ep) =>
                 watchedUrlSet.has(ep.url),
               ).length;
@@ -2494,13 +2784,13 @@ export default function App() {
                       />
                       <div>
                         <h2 className="text-xl sm:text-2xl font-bold text-white leading-[1.35]">
-                          {hasMultipleSeasons && activeSeason
+                          {hasMultipleSeasons
                             ? `حلقات ${activeSeason.label}`
                             : 'جميع الحلقات'}
                         </h2>
                         <p className="text-xs sm:text-sm text-zinc-400">
                           {hasMultipleSeasons
-                            ? `${seasons.length} مواسم مفصولة ومنظمة بدون تداخل`
+                            ? `${seasons.length} مواسم منفصلة — كل موسم يعرض حلقاته الخاصة فقط`
                             : 'اضغط على زر «تمت المشاهدة» في أي حلقة لحفظ تقدمك تلقائياً'}
                         </p>
                       </div>
@@ -2519,7 +2809,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Interactive Multi-Season Selector Tabs (Never Mixes Seasons or Parts!) */}
+                  {/* Strict Multi-Season Selector Tabs (Never Merges Seasons or Parts!) */}
                   {hasMultipleSeasons && (
                     <div
                       role="tablist"
@@ -2527,8 +2817,7 @@ export default function App() {
                       className="flex flex-wrap items-center gap-2"
                     >
                       {seasons.map((season) => {
-                        const isActive =
-                          selectedSeasonNum !== 'all' && activeSeason?.number === season.number;
+                        const isActive = activeSeason.number === season.number;
                         const sWatched = season.episodes.filter((ep) =>
                           watchedUrlSet.has(ep.url),
                         ).length;
@@ -2555,70 +2844,28 @@ export default function App() {
                             >
                               {sWatched > 0
                                 ? `${sWatched}/${season.episodes.length}`
-                                : `${season.episodes.length} ح`}
+                                : `${season.episodes.length} حلقة`}
                             </span>
                           </button>
                         );
                       })}
-                      <button
-                        role="tab"
-                        aria-selected={selectedSeasonNum === 'all'}
-                        type="button"
-                        onClick={() => setSelectedSeasonNum('all')}
-                        className={`tv-focusable inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
-                          selectedSeasonNum === 'all'
-                            ? 'bg-[#F5D393]/20 border-[#F5D393]/70 text-[#F5D393]'
-                            : 'bg-[#14070A] border-white/15 text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        <span>الكل ({seriesDetail.episodes.length})</span>
-                      </button>
                     </div>
                   )}
 
-                  {selectedSeasonNum === 'all' && hasMultipleSeasons ? (
-                    <div className="space-y-8">
-                      {seasons.map((season) => (
-                        <div key={season.number} className="space-y-3.5">
-                          <h3 className="text-lg font-extrabold text-[#F5D393] flex items-center gap-2 border-r-4 border-[#FF1E2D] pr-3">
-                            <span>{season.label}</span>
-                            <span className="text-xs font-mono-nums text-zinc-400">
-                              ({season.episodes.length} حلقة)
-                            </span>
-                          </h3>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
-                            {season.episodes.map((ep, idx) => (
-                              <MediaCard
-                                key={ep.id}
-                                item={ep}
-                                onSelect={handleOpenMedia}
-                                index={idx}
-                                isWatched={watchedUrlSet.has(ep.url)}
-                                onToggleWatched={(clicked) =>
-                                  toggleEpisodeWatched(clicked, seriesDetail.url)
-                                }
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
-                      {displayedEpisodes.map((ep, idx) => (
-                        <MediaCard
-                          key={ep.id}
-                          item={ep}
-                          onSelect={handleOpenMedia}
-                          index={idx}
-                          isWatched={watchedUrlSet.has(ep.url)}
-                          onToggleWatched={(clicked) =>
-                            toggleEpisodeWatched(clicked, seriesDetail.url)
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 sm:gap-4">
+                    {displayedEpisodes.map((ep, idx) => (
+                      <MediaCard
+                        key={ep.id}
+                        item={ep}
+                        onSelect={handleOpenMedia}
+                        index={idx}
+                        isWatched={watchedUrlSet.has(ep.url)}
+                        onToggleWatched={(clicked) =>
+                          toggleEpisodeWatched(clicked, seriesDetail.url)
+                        }
+                      />
+                    ))}
+                  </div>
                 </div>
               );
             })()}
@@ -2737,96 +2984,165 @@ export default function App() {
                 {watchDetail && (
                   <>
 
-                  {/* Story & Cast Details */}
-                  {(watchDetail.story || watchDetail.cast.length > 0) && (
-                    <div className="rounded-2xl bg-[#100608] border border-white/[0.08] p-5 sm:p-6 space-y-3">
+                  {/* Story & Clickable Cast Details */}
+                  {(watchDetail.story || (watchDetail.castLinks?.length || watchDetail.cast.length) > 0) && (
+                    <div className="rounded-2xl bg-[#100608] border border-white/[0.08] p-5 sm:p-6 space-y-3.5">
                       <h2 className="text-base sm:text-lg font-bold text-white">القصة والتفاصيل</h2>
                       {watchDetail.story && (
                         <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
                           {watchDetail.story}
                         </p>
                       )}
-                      {watchDetail.cast.length > 0 && (
-                        <p className="text-xs sm:text-sm text-zinc-400">
-                          <span className="text-zinc-200 font-semibold ml-2">طاقم العمل:</span>
-                          {watchDetail.cast.join(' · ')}
-                        </p>
+                      {(watchDetail.castLinks?.length || watchDetail.cast.length) > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <span className="text-xs sm:text-sm text-zinc-200 font-semibold block">
+                            طاقم العمل (اضغط على اسم الممثل لعرض أعماله):
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(watchDetail.castLinks && watchDetail.castLinks.length > 0
+                              ? watchDetail.castLinks
+                              : watchDetail.cast.map((name): {name: string; url?: string} => ({name}))
+                            ).map((member) => (
+                              <button
+                                key={`${member.name}-${member.url || ''}`}
+                                type="button"
+                                onClick={() => handleOpenActor(member.name, member.url)}
+                                className="tv-focusable inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#15080B] hover:bg-[#2A0B12] border border-red-500/25 hover:border-[#F5D393]/60 text-xs sm:text-sm font-medium text-zinc-100 hover:text-[#F5D393] transition-all cursor-pointer active:scale-95"
+                              >
+                                <UserIcon className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                <span>{member.name}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       )}
                     </div>
                   )}
 
-                  {/* Full Episode Switcher Grid with Watched Indicators */}
-                  {watchDetail.episodes.length > 0 && (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h2 className="text-lg sm:text-xl font-bold text-white">
-                          حلقات المسلسل ({watchDetail.episodes.length})
-                        </h2>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            toggleEpisodeWatched(
-                              {
-                                id: watchDetail.url,
-                                title: watchDetail.title,
-                                url: watchDetail.url,
-                                poster: watchDetail.poster,
-                                type: watchDetail.type,
-                                episodeNumber: watchDetail.episodeNumber,
-                              },
-                              watchDetail.seriesUrl,
-                            )
-                          }
-                          className={`tv-focusable inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer active:scale-95 ${
-                            watchedUrlSet.has(watchDetail.url)
-                              ? 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200'
-                              : 'bg-[#17090D] border-red-500/35 text-zinc-200 hover:border-red-400 hover:text-white'
-                          }`}
-                        >
-                          <Check className="w-4 h-4" />
-                          <span>
-                            {watchedUrlSet.has(watchDetail.url)
-                              ? 'تمت مشاهدة هذه الحلقة'
-                              : 'تحديد هذه الحلقة كمشاهدة'}
-                          </span>
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
-                        {watchDetail.episodes.map((ep, idx) => {
-                          const isCurrent = ep.url === watchDetail.url;
-                          const isEpWatched = watchedUrlSet.has(ep.url);
-                          return (
-                            <button
-                              key={ep.id}
-                              type="button"
-                              onClick={() => handleOpenMedia(ep)}
-                              style={{animationDelay: `${Math.min(idx * 24, 240)}ms`}}
-                              className={`tv-focusable animate-card-drop min-h-[52px] px-4 py-3 rounded-xl border text-right transition-all duration-200 active:scale-[0.97] cursor-pointer flex items-center justify-between gap-2 ${
-                                isCurrent
-                                  ? 'nav-crimson-active text-white font-bold'
-                                  : isEpWatched
-                                    ? 'bg-[#0C1410] border-emerald-500/40 text-emerald-200 hover:border-emerald-400'
-                                    : 'bg-[#110709] border-red-500/20 text-zinc-200 hover:text-white hover:border-red-400/60 hover:-translate-y-0.5'
-                              }`}
-                            >
-                              <span className="text-xs sm:text-sm line-clamp-1">
-                                {ep.episodeNumber ? `الحلقة ${ep.episodeNumber}` : ep.title}
-                              </span>
-                              {isEpWatched ? (
-                                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-                              ) : (
-                                <Play
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    isCurrent ? 'text-white fill-current' : 'text-red-400'
+                  {/* Strict Per-Season Episode Switcher Grid with Watched Indicators */}
+                  {watchDetail.episodes.length > 0 && (() => {
+                    const watchSeasons =
+                      watchDetail.seasons && watchDetail.seasons.length > 0
+                        ? watchDetail.seasons
+                        : [{number: 1, label: 'الموسم 1', episodes: watchDetail.episodes}];
+                    const hasMultipleWatchSeasons = watchSeasons.length > 1;
+                    const activeWatchSeason =
+                      watchSeasons.find((s) => s.number === watchSelectedSeasonNum) ||
+                      watchSeasons[0];
+                    const visibleWatchEpisodes = activeWatchSeason.episodes;
+
+                    return (
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <h2 className="text-lg sm:text-xl font-bold text-white">
+                            {hasMultipleWatchSeasons
+                              ? `حلقات ${activeWatchSeason.label} (${visibleWatchEpisodes.length})`
+                              : `حلقات المسلسل (${visibleWatchEpisodes.length})`}
+                          </h2>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleEpisodeWatched(
+                                {
+                                  id: watchDetail.url,
+                                  title: watchDetail.title,
+                                  url: watchDetail.url,
+                                  poster: watchDetail.poster,
+                                  type: watchDetail.type,
+                                  episodeNumber: watchDetail.episodeNumber,
+                                },
+                                watchDetail.seriesUrl,
+                              )
+                            }
+                            className={`tv-focusable inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer active:scale-95 ${
+                              watchedUrlSet.has(watchDetail.url)
+                                ? 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200'
+                                : 'bg-[#17090D] border-red-500/35 text-zinc-200 hover:border-red-400 hover:text-white'
+                            }`}
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>
+                              {watchedUrlSet.has(watchDetail.url)
+                                ? 'تمت مشاهدة هذه الحلقة'
+                                : 'تحديد هذه الحلقة كمشاهدة'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {hasMultipleWatchSeasons && (
+                          <div
+                            role="tablist"
+                            aria-label="اختيار الموسم"
+                            className="flex flex-wrap items-center gap-2"
+                          >
+                            {watchSeasons.map((season) => {
+                              const isActive = activeWatchSeason.number === season.number;
+                              return (
+                                <button
+                                  key={season.number}
+                                  role="tab"
+                                  aria-selected={isActive}
+                                  type="button"
+                                  onClick={() => setWatchSelectedSeasonNum(season.number)}
+                                  className={`tv-focusable inline-flex items-center gap-2 min-h-[40px] px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold border transition-all cursor-pointer active:scale-95 ${
+                                    isActive
+                                      ? 'nav-crimson-active text-white'
+                                      : 'bg-[#14070A] border-red-500/25 text-zinc-200 hover:border-red-400/65 hover:text-white'
                                   }`}
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
+                                >
+                                  <span>{season.label}</span>
+                                  <span
+                                    className={`text-[11px] font-mono-nums px-2 py-0.5 rounded-full ${
+                                      isActive
+                                        ? 'bg-black/35 text-red-100'
+                                        : 'bg-white/[0.06] text-zinc-400'
+                                    }`}
+                                  >
+                                    {season.episodes.length} حلقة
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                          {visibleWatchEpisodes.map((ep, idx) => {
+                            const isCurrent = ep.url === watchDetail.url;
+                            const isEpWatched = watchedUrlSet.has(ep.url);
+                            return (
+                              <button
+                                key={ep.id}
+                                type="button"
+                                onClick={() => handleOpenMedia(ep)}
+                                style={{animationDelay: `${Math.min(idx * 24, 240)}ms`}}
+                                className={`tv-focusable animate-card-drop min-h-[52px] px-4 py-3 rounded-xl border text-right transition-all duration-200 active:scale-[0.97] cursor-pointer flex items-center justify-between gap-2 ${
+                                  isCurrent
+                                    ? 'nav-crimson-active text-white font-bold'
+                                    : isEpWatched
+                                      ? 'bg-[#0C1410] border-emerald-500/40 text-emerald-200 hover:border-emerald-400'
+                                      : 'bg-[#110709] border-red-500/20 text-zinc-200 hover:text-white hover:border-red-400/60 hover:-translate-y-0.5'
+                                }`}
+                              >
+                                <span className="text-xs sm:text-sm line-clamp-1">
+                                  {ep.episodeNumber ? `الحلقة ${ep.episodeNumber}` : ep.title}
+                                </span>
+                                {isEpWatched ? (
+                                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                                ) : (
+                                  <Play
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isCurrent ? 'text-white fill-current' : 'text-red-400'
+                                    }`}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                   </>
                 )}
               </>
@@ -2859,7 +3175,9 @@ export default function App() {
               <span className="text-base font-extrabold text-white">{siteSettings.siteName}</span>
             </div>
           </button>
-          <p className="text-xs text-zinc-500 font-mono-nums">{siteSettings.siteName} © 2027</p>
+          <p className="text-xs text-zinc-500">
+            {sc?.footerText || `${siteSettings.siteName} © 2027`}
+          </p>
         </div>
       </footer>
 

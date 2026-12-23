@@ -624,8 +624,19 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
     tagline: clampStr(settings.tagline, 160),
     logoUrl: safeAssetOrHttpUrl(settings.logoUrl, 500),
     introEnabled: Boolean(settings.introEnabled),
-    introDurationMs: clampNum(settings.introDurationMs, 1600, 8000),
+    introDurationMs: clampNum(settings.introDurationMs, 1600, 12000),
     introSubtitle: clampStr(settings.introSubtitle, 140),
+    introRibbonText: clampStr(settings.introRibbonText ?? 'عمل أصلي · جودة 4K HDR', 80),
+    introShowRibbon:
+      typeof settings.introShowRibbon === 'boolean' ? settings.introShowRibbon : true,
+    introShowLogo: typeof settings.introShowLogo === 'boolean' ? settings.introShowLogo : true,
+    introLogoScale: Math.max(0.65, Math.min(1.45, Number(settings.introLogoScale ?? 1))),
+    introBgOverlayOpacity: Math.max(
+      0.2,
+      Math.min(0.95, Number(settings.introBgOverlayOpacity ?? 0.72)),
+    ),
+    introVideoOpacity: Math.max(0.15, Math.min(1, Number(settings.introVideoOpacity ?? 0.72))),
+    introBackdropUrl: safeAssetOrHttpUrl(settings.introBackdropUrl, 600),
     introEffect: clampStr(settings.introEffect, 64) || 'crimson-burst',
     introTextEffect: clampStr(settings.introTextEffect, 64) || 'word-cascade',
     introTitleEffect: clampStr(settings.introTitleEffect, 64) || 'gold-shimmer',
@@ -637,6 +648,10 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
       : 'md',
     introShowFilmstrip:
       typeof settings.introShowFilmstrip === 'boolean' ? settings.introShowFilmstrip : true,
+    introShowDivider:
+      typeof settings.introShowDivider === 'boolean' ? settings.introShowDivider : true,
+    introShowSkipButton: Boolean(settings.introShowSkipButton),
+    introOncePerSession: Boolean(settings.introOncePerSession),
     introVideoUrl: safeAssetOrHttpUrl(settings.introVideoUrl, 600),
     heroRotateMs: clampNum(settings.heroRotateMs, 3000, 20000),
     autoPlayNextEpisode: Boolean(settings.autoPlayNextEpisode),
@@ -658,6 +673,7 @@ export async function saveSiteConfigInCloud(user: User, settings: SiteSettings):
       ? settings.playerLogoFrame
       : 'rounded',
     ...(settings.logoText ? {logoText: settings.logoText} : {}),
+    ...(settings.siteControls ? {siteControls: settings.siteControls} : {}),
     syncIntervalMinutes: clampNum(settings.syncIntervalMinutes, 1, 60),
     disabledServers: (settings.disabledServers || []).map((s) => clampStr(s, 40)).filter(Boolean).slice(0, 30),
     serverOrder: (settings.serverOrder || []).map((s) => clampStr(s, 40)).filter(Boolean).slice(0, 30),

@@ -432,7 +432,7 @@
         },
         "jobId": {
           "type": "string",
-          "enum": ["upstream_sync", "external_sources", "android_bridge", "api_v3_gateway", "firestore_sync"]
+          "enum": ["upstream_sync", "external_sources", "android_bridge", "api_v4_gateway", "api_v3_gateway", "firestore_sync", "actor_index"]
         },
         "status": {
           "type": "string",

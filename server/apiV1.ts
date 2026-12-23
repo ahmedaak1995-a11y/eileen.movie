@@ -27,10 +27,10 @@ export interface ApiV1Deps {
   subscribePlatformUpdates: (listener: (ev: PlatformUpdateEvent) => void) => () => void;
 }
 
-type ApiPrefix = '/api/v3' | '/api/v2' | '/api/v1';
+type ApiPrefix = '/api/v4' | '/api/v3' | '/api/v2' | '/api/v1';
 
-const API_VERSION = '3.0.0';
-const OPENAPI_VERSION = '3.1.1';
+const API_VERSION = '4.0.0';
+const OPENAPI_VERSION = '3.1.2';
 const VALID_CATEGORIES = new Set<CatalogCategory>(['latest', 'series', 'movies', 'archive']);
 
 const CATEGORY_INFO: Record<
@@ -84,7 +84,8 @@ function sanitizeOrigin(req: Request): string {
 function getApiPrefix(req: Request): ApiPrefix {
   if (req.baseUrl === '/api/v1') return '/api/v1';
   if (req.baseUrl === '/api/v2') return '/api/v2';
-  return '/api/v3';
+  if (req.baseUrl === '/api/v3') return '/api/v3';
+  return '/api/v4';
 }
 
 function sendProblem(
@@ -299,8 +300,26 @@ function buildConfigPayload(
       enabled: settings.introEnabled,
       durationMs: settings.introDurationMs,
       subtitle: settings.introSubtitle,
-      effect: settings.introEffect || 'cinema-zoom',
+      ribbonText: settings.introRibbonText ?? 'عمل أصلي · جودة 4K HDR',
+      showRibbon: settings.introShowRibbon ?? true,
+      showLogo: settings.introShowLogo ?? true,
+      logoScale: settings.introLogoScale ?? 1,
+      bgOverlayOpacity: settings.introBgOverlayOpacity ?? 0.72,
+      videoOpacity: settings.introVideoOpacity ?? 0.72,
+      backdropUrl: makeAbsUrl(origin, settings.introBackdropUrl) || `${origin}/assets/splash-backdrop-4k.jpg`,
+      videoUrl: makeAbsUrl(origin, settings.introVideoUrl) || null,
+      effect: settings.introEffect || 'crimson-burst',
+      textEffect: settings.introTextEffect || 'word-cascade',
+      titleEffect: settings.introTitleEffect || 'gold-shimmer',
+      glowColor: settings.introGlowColor || '#FF1E2D',
+      textSize: settings.introTextSize || 'md',
+      showFilmstrip: settings.introShowFilmstrip ?? true,
+      showDivider: settings.introShowDivider ?? true,
+      showSkipButton: settings.introShowSkipButton ?? false,
+      oncePerSession: settings.introOncePerSession ?? false,
     },
+    siteControls: settings.siteControls || null,
+    appDownloadUrl: settings.appDownloadUrl || null,
     player: {
       autoPlayNextEpisode: settings.autoPlayNextEpisode,
       showWatermark: settings.showPlayerWatermark,
@@ -326,8 +345,8 @@ function buildConfigPayload(
     theme: {
       background: '#050304',
       surface: '#12080A',
-      accentCrimson: '#E50914',
-      accentRed: '#FF1E2D',
+      accentCrimson: settings.siteControls?.accentColor || '#FF1E2D',
+      accentGold: settings.siteControls?.goldColor || '#F5D393',
     },
     sdkFiles: {
       appConfigJson: `${origin}${apiPrefix}/sdk/eilin-app-config.json?download=1`,
@@ -361,13 +380,14 @@ function buildOpenApiSpec(
     jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
     info: {
       title: 'Eilin Content API (ايلين)',
-      summary: 'أحدث واجهة برمجة تطبيقات رسمية (v3.0.0 · OpenAPI 3.1.1)',
+      summary: 'أحدث واجهة برمجة تطبيقات رسمية (v4.0.0 · OpenAPI 3.1.2)',
       version: API_VERSION,
       description:
-        'واجهة برمجة التطبيقات الأحدث (v3.0.0 / OpenAPI 3.1.1) لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV و iOS بمنصة ايلين، مع دعم أخطاء RFC 9457 القياسية، تتبع الطلبات X-Request-Id، قياس الأداء Server-Timing، البث اللحظي SSE، وتكوين الشعار والمؤثرات المتحركة داخل المشغل.',
+        'واجهة برمجة التطبيقات الأحدث (v4.0.0 / OpenAPI 3.1.2) لربط تطبيقات الهواتف والأجهزة اللوحية و Android TV و Google TV و iOS بمنصة ايلين، مع دعم فصل المواسم الصارم، أعمال الممثلين، التحكم الكامل بالانترو وجميع مفاصل المنصة من لوحة التحكم، أخطاء RFC 9457 القياسية، تتبع الطلبات X-Request-Id، قياس الأداء Server-Timing، والبث اللحظي SSE.',
     },
     servers: [
-      {url: `${origin}/api/v3`, description: 'Latest Eilin API v3.0.0 Server (Recommended)'},
+      {url: `${origin}/api/v4`, description: 'Latest Eilin API v4.0.0 Server (Recommended)'},
+      {url: `${origin}/api/v3`, description: 'Backwards Compatible Eilin API v3 Alias'},
       {url: `${origin}/api/v2`, description: 'Backwards Compatible Eilin API v2 Alias'},
       {url: `${origin}/api/v1`, description: 'Legacy Compatible Eilin API v1 Alias'},
     ],
@@ -612,8 +632,8 @@ export function createApiV1Router(deps: ApiV1Deps): Router {
         version: API_VERSION,
         revision: deps.getPlatformRevision(),
         baseUrl: `${origin}${apiPrefix}`,
-        recommendedBaseUrl: `${origin}/api/v3`,
-        compatibleAliases: [`${origin}/api/v2`, `${origin}/api/v1`],
+        recommendedBaseUrl: `${origin}/api/v4`,
+        compatibleAliases: [`${origin}/api/v3`, `${origin}/api/v2`, `${origin}/api/v1`],
         openApiVersion: OPENAPI_VERSION,
         authRequired: requiresApiKey,
         authHeader: requiresApiKey ? 'X-API-Key' : null,

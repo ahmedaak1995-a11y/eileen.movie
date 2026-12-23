@@ -16,6 +16,7 @@ const FOCUSABLE_SELECTOR = [
   '[role="tab"]:not([aria-disabled="true"])',
   '[role="menuitem"]:not([aria-disabled="true"])',
   '[role="link"]:not([aria-disabled="true"])',
+  '[role="slider"]:not([aria-disabled="true"])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
@@ -56,8 +57,7 @@ function findScrollableRow(el: HTMLElement): HTMLElement | null {
 function isHorizontallyInContainerView(el: HTMLElement, container: HTMLElement): boolean {
   const cr = container.getBoundingClientRect();
   const er = el.getBoundingClientRect();
-  // Allow slight peek margin so cards just off the edge can still be discovered
-  return er.right > cr.left - 8 && er.left < cr.right + 8;
+  return er.right > cr.left - 12 && er.left < cr.right + 12;
 }
 
 function collectCandidates(scope: HTMLElement): HTMLElement[] {
@@ -67,8 +67,9 @@ function collectCandidates(scope: HTMLElement): HTMLElement[] {
 
   for (const el of raw) {
     if (unique.has(el)) continue;
-    // Skip elements inside Artplayer internals unless player is fullscreen
-    if (el.closest('.art-video-player') && !el.closest('[data-tv-allow="true"]')) {
+    // Skip hidden player controls when auto-hidden during playback
+    const playerUi = el.closest<HTMLElement>('[data-player-ui="true"]');
+    if (playerUi && el.closest('[data-player-controls-active="false"]')) {
       continue;
     }
     if (!isElementVisible(el)) continue;
@@ -81,7 +82,7 @@ function collectCandidates(scope: HTMLElement): HTMLElement[] {
 function scoreDirectionalCandidate(
   activeRect: DOMRect,
   candidateRect: DOMRect,
-  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+  dir: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
 ): number {
   const cx = activeRect.left + activeRect.width / 2;
   const cy = activeRect.top + activeRect.height / 2;
@@ -101,29 +102,33 @@ function scoreDirectionalCandidate(
   let secondary = 0;
   let overlapBonus = 0;
 
-  if (key === 'ArrowRight') {
+  if (dir === 'ArrowRight') {
     if (dx <= 6) return Number.POSITIVE_INFINITY;
     primary = dx;
     secondary = Math.abs(dy);
-    if (overlapY > 6) overlapBonus = -220;
-  } else if (key === 'ArrowLeft') {
+    if (overlapY > 6) overlapBonus = -260;
+  } else if (dir === 'ArrowLeft') {
     if (dx >= -6) return Number.POSITIVE_INFINITY;
     primary = -dx;
     secondary = Math.abs(dy);
-    if (overlapY > 6) overlapBonus = -220;
-  } else if (key === 'ArrowDown') {
+    if (overlapY > 6) overlapBonus = -260;
+  } else if (dir === 'ArrowDown') {
     if (dy <= 6) return Number.POSITIVE_INFINITY;
     primary = dy;
     secondary = Math.abs(dx);
-    if (overlapX > 6) overlapBonus = -180;
+    if (overlapX > 6) overlapBonus = -200;
   } else {
     if (dy >= -6) return Number.POSITIVE_INFINITY;
     primary = -dy;
     secondary = Math.abs(dx);
-    if (overlapX > 6) overlapBonus = -180;
+    if (overlapX > 6) overlapBonus = -200;
   }
 
-  return primary + secondary * (key === 'ArrowLeft' || key === 'ArrowRight' ? 3.2 : 1.9) + overlapBonus;
+  return (
+    primary +
+    secondary * (dir === 'ArrowLeft' || dir === 'ArrowRight' ? 3.2 : 1.9) +
+    overlapBonus
+  );
 }
 
 function focusElementSmoothly(el: HTMLElement) {
@@ -133,25 +138,56 @@ function focusElementSmoothly(el: HTMLElement) {
     el.focus();
   }
 
-  // Smoothly center horizontally inside any horizontal carousel/row (RTL-safe!)
+  // Smoothly center horizontally inside any horizontal carousel/row (RTL-safe)
   const row = el.closest<HTMLElement>('[data-tv-row="true"], .overflow-x-auto');
   if (row) {
     const rr = row.getBoundingClientRect();
     const er = el.getBoundingClientRect();
     const deltaX = er.left + er.width / 2 - (rr.left + rr.width / 2);
-    if (Math.abs(deltaX) > 24) {
+    if (Math.abs(deltaX) > 20) {
       row.scrollBy({left: deltaX, behavior: 'smooth'});
     }
   }
 
-  // Smoothly keep element comfortably visible vertically with safe top header margin
+  // Keep element safely visible vertically away from header and bottom nav
   const rect = el.getBoundingClientRect();
   const vh = window.innerHeight;
   const topSafe = 88;
   const bottomSafe = 96;
   if (rect.top < topSafe || rect.bottom > vh - bottomSafe) {
-    const targetTop = Math.max(0, window.scrollY + rect.top - Math.max(topSafe, (vh - rect.height) / 2));
+    const targetTop = Math.max(
+      0,
+      window.scrollY + rect.top - Math.max(topSafe, (vh - rect.height) / 2),
+    );
     window.scrollTo({top: targetTop, behavior: 'smooth'});
+  }
+}
+
+function normalizeDirectionalKey(e: KeyboardEvent): 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | null {
+  if (
+    e.key === 'ArrowUp' ||
+    e.key === 'ArrowDown' ||
+    e.key === 'ArrowLeft' ||
+    e.key === 'ArrowRight'
+  ) {
+    return e.key;
+  }
+  // Fallback for older Android TV / Google TV Box WebViews sending legacy keyCodes
+  switch (e.keyCode) {
+    case 19:
+    case 38:
+      return 'ArrowUp';
+    case 20:
+    case 40:
+      return 'ArrowDown';
+    case 21:
+    case 37:
+      return 'ArrowLeft';
+    case 22:
+    case 39:
+      return 'ArrowRight';
+    default:
+      return null;
   }
 }
 
@@ -165,15 +201,17 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
       const isTextInput =
         tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable === true;
 
-      // Support Android TV / TV Box / Smart TV remote Back keys everywhere
+      // Support Android TV / Google TV / TV Box remote Back keys everywhere
       if (
         !isTextInput &&
         (e.key === 'BrowserBack' ||
           e.key === 'GoBack' ||
           e.key === 'XF86Back' ||
-          e.key === 'Backspace')
+          e.key === 'Escape' ||
+          e.key === 'Backspace' ||
+          e.keyCode === 4)
       ) {
-        // Don't swallow back if inside active fullscreen player (player handles exiting fullscreen first)
+        // Don't swallow back if inside fullscreen player (player exits fullscreen first)
         if (document.fullscreenElement) return;
         if (onBack) {
           e.preventDefault();
@@ -182,10 +220,24 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
         return;
       }
 
-      // Support TV remote OK / Select / Accept on non-native interactive roles
+      // Remote Search shortcut button (opens platform search instantly)
+      if (!isTextInput && (e.key === 'Search' || e.keyCode === 84)) {
+        const searchBtn = document.querySelector<HTMLElement>('[aria-label="بحث"]');
+        if (searchBtn) {
+          e.preventDefault();
+          searchBtn.click();
+          return;
+        }
+      }
+
+      // Support TV remote OK / Center / Select / Accept on non-native interactive roles
       if (
         !isTextInput &&
-        (e.key === 'Enter' || e.key === 'Select' || e.key === 'Accept') &&
+        (e.key === 'Enter' ||
+          e.key === 'Select' ||
+          e.key === 'Accept' ||
+          e.keyCode === 23 ||
+          e.keyCode === 66) &&
         target &&
         tag !== 'BUTTON' &&
         tag !== 'A' &&
@@ -201,30 +253,27 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
         return;
       }
 
-      // ChannelUp / ChannelDown / PageUp / PageDown fast scroll jump on TV remote
+      // ChannelUp / ChannelDown / PageUp / PageDown fast vertical scroll on TV remotes
       if (
         !isTextInput &&
         (e.key === 'ChannelUp' ||
           e.key === 'PageUp' ||
           e.key === 'ChannelDown' ||
-          e.key === 'PageDown')
+          e.key === 'PageDown' ||
+          e.keyCode === 166 ||
+          e.keyCode === 167)
       ) {
-        const dir = e.key === 'ChannelDown' || e.key === 'PageDown' ? 1 : -1;
+        const dir =
+          e.key === 'ChannelDown' || e.key === 'PageDown' || e.keyCode === 167 ? 1 : -1;
         window.scrollBy({top: dir * Math.round(window.innerHeight * 0.72), behavior: 'smooth'});
         e.preventDefault();
         return;
       }
 
-      if (
-        e.key !== 'ArrowUp' &&
-        e.key !== 'ArrowDown' &&
-        e.key !== 'ArrowLeft' &&
-        e.key !== 'ArrowRight'
-      ) {
-        return;
-      }
+      const dir = normalizeDirectionalKey(e);
+      if (!dir) return;
 
-      // Don't fight native controls inside fullscreen video player
+      // Fullscreen player handles its own remote D-pad navigation cleanly
       if (document.fullscreenElement) return;
 
       // Preserve native cursor/slider movement inside inputs, textareas & range sliders
@@ -238,23 +287,20 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
             inputType === 'email' ||
             inputType === 'password' ||
             !inputType) &&
-          (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+          (dir === 'ArrowLeft' || dir === 'ArrowRight')
         ) {
           return;
         }
       } else if (tag === 'TEXTAREA' || target?.isContentEditable) {
         return;
-      } else if (
-        tag === 'SELECT' &&
-        (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-      ) {
+      } else if (tag === 'SELECT' && (dir === 'ArrowUp' || dir === 'ArrowDown')) {
         return;
       }
 
-      // If focus is currently inside a horizontal player seeking context, let player handle horizontal arrows
+      // Let player handle direct seek when player container or scrubber slider is focused
       if (
-        target?.dataset.playerContainer === 'true' &&
-        (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        (target?.dataset.playerContainer === 'true' || target?.getAttribute('role') === 'slider') &&
+        (dir === 'ArrowLeft' || dir === 'ArrowRight')
       ) {
         return;
       }
@@ -265,7 +311,6 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
 
       const active = document.activeElement as HTMLElement | null;
       if (!active || !scope.contains(active) || !focusables.includes(active)) {
-        // Choose the first element comfortably inside the viewport, or the first overall
         const inView =
           focusables.find((el) => {
             const r = el.getBoundingClientRect();
@@ -277,14 +322,13 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
       }
 
       const activeRect = active.getBoundingClientRect();
-      const key = e.key;
-      const isHorizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+      const isHorizontal = dir === 'ArrowLeft' || dir === 'ArrowRight';
       const activeRow = findScrollableRow(active);
 
       let bestCandidate: HTMLElement | null = null;
       let bestScore = Number.POSITIVE_INFINITY;
 
-      // PASS 1: For horizontal arrows inside a carousel/nav row, walk EVERY item in that row first!
+      // PASS 1: Walk all items inside the current carousel/tab/nav row first
       if (isHorizontal && activeRow) {
         for (const candidate of focusables) {
           if (candidate === active) continue;
@@ -292,7 +336,7 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
           const score = scoreDirectionalCandidate(
             activeRect,
             candidate.getBoundingClientRect(),
-            key,
+            dir,
           );
           if (score < bestScore) {
             bestScore = score;
@@ -301,7 +345,7 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
         }
       }
 
-      // PASS 2: Full 2D spatial search across the entire active scope (skipping off-screen cards in OTHER carousels on vertical jumps)
+      // PASS 2: Full 2D spatial search across active scope (skip off-screen cards in other rows on vertical jumps)
       if (!bestCandidate) {
         for (const candidate of focusables) {
           if (candidate === active) continue;
@@ -314,7 +358,7 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
           const score = scoreDirectionalCandidate(
             activeRect,
             candidate.getBoundingClientRect(),
-            key,
+            dir,
           );
           if (score < bestScore) {
             bestScore = score;
@@ -323,14 +367,14 @@ export function useTvSpatialNavigation({onBack, disabled = false}: UseTvSpatialN
         }
       }
 
-      // PASS 3: Fallback if Pass 2 filtered everything out
+      // PASS 3: Vertical fallback if Pass 2 filtered all candidates
       if (!bestCandidate && !isHorizontal) {
         for (const candidate of focusables) {
           if (candidate === active) continue;
           const score = scoreDirectionalCandidate(
             activeRect,
             candidate.getBoundingClientRect(),
-            key,
+            dir,
           );
           if (score < bestScore) {
             bestScore = score;
